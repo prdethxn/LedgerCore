@@ -5,12 +5,13 @@ namespace LedgerCoreAPI.Models;
 
 [Table("stock_levels")]
 [PrimaryKey(nameof(Sku), nameof(LocationId))]
-public class StockLevel{
+public class StockLevel
+{
     public string Sku { get; set; } = string.Empty;
     public int LocationId { get; set; }
     public int OnHand { get; set; }
-    public int Reserved {get ; set; }
+    public int Reserved { get; set; }
     [Timestamp]
-    public uint Version { get; set;}
-    
+    public uint Version { get; set; }
+
 }

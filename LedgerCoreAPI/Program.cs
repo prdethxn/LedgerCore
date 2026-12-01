@@ -4,8 +4,8 @@ using LedgerCoreAPI.Endpoints;
 
 var builder = WebApplication.CreateBuilder(args);
 
-// Pull DB conneciton string from json & register DB
-var connectionString = builder.Configuration.GetConnectionString("DefaultConnection") 
+// Pull DB connection string from json & register DB
+var connectionString = builder.Configuration.GetConnectionString("DefaultConnection")
 ?? throw new InvalidOperationException("DB Connection string 'DefaultConnection' not found.");
 
 builder.Services.AddDbContext<AppDbContext>(options =>
@@ -20,7 +20,8 @@ builder.Services.AddHealthChecks()
 var app = builder.Build();
 
 // Recreaye seeder datasets via dotnet run --seed
-if (args.Contains("seed")){
+if (args.Contains("seed"))
+{
     using var scope = app.Services.CreateScope();
     var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
 

@@ -8,7 +8,7 @@ public static class StockEndpoints
 {
     public static void MapStockEndpoints(this WebApplication app)
     {
-        //Record incoming inventory by automically updating current stock summary
+        //Record incoming inventory by atomically updating current stock summary
         app.MapPost("/api/stock/receive", async (ReceiveStockRequest request, AppDbContext db) =>
         {
             if (request.Quantity <= 0)
@@ -16,10 +16,10 @@ public static class StockEndpoints
                 return Results.BadRequest("Quantity must be greater than 0.");
             }
 
-            //Wrap both writes into a singel transation for atomicity
+            //Wrap both writes into a single transaction for atomicity
             await using var tx = await db.Database.BeginTransactionAsync();
 
-            //read stock ummary (creating SKU/location row if not alrady exists)
+            //read stock ummary (creating SKU/location row if not already exists)
             var stockLevel = await db.StockLevels.FindAsync(request.Sku, request.LocationId);
 
             if (stockLevel == null)
@@ -58,7 +58,7 @@ public static class StockEndpoints
             //Make both writes permanent together
             await tx.CommitAsync();
 
-            //Derive avaliable stock on the fly rather than storing in DB
+            //Derive available stock on the fly rather than storing in DB
             return Results.Ok(new
             {
                 movementId = movement.Id,
@@ -68,8 +68,8 @@ public static class StockEndpoints
                 reserved = stockLevel.Reserved,
                 available = stockLevel.OnHand - stockLevel.Reserved
             });
-        });  
+        });
     }
-    
+
 }
 

@@ -8,7 +8,7 @@ namespace LedgerCoreAPI.Migrations
     public partial class AddAppendOnlyTrigger : Migration
     {
         /// <inheritdoc />
-               protected override void Up(MigrationBuilder migrationBuilder)
+        protected override void Up(MigrationBuilder migrationBuilder)
         {
             migrationBuilder.Sql("""
             CREATE OR REPLACE FUNCTION prevent_movements_modification()
