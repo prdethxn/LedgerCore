@@ -1,5 +1,5 @@
 using Microsoft.EntityFrameworkCore;
-using LedgerCore.Data;
+using LedgerCoreAPI.Data;
 
 var builder = WebApplication.CreateBuilder(args);
 
