@@ -27,14 +27,14 @@ protected override void OnModelCreating(ModelBuilder modelBuilder){
             .HasDefaultValueSql("now()")
             .ValueGeneratedOnAdd();
         
-        //Movement History (SKU + DateRange + ID) should be unique
+        //Movement History (SKU + DateRange + ID) 
         entity.HasIndex(m => new { m.Sku, m.CreatedAt, m.Id});
 
         //Find -n and +n legs sharing a transfer ID
         entity.HasIndex(m => m.TransferId);
     });
 
-    //Set movement createdAt to deault and enfoce [Timestamp] to map to Postgres xmin system column for optimistic concurrency control
+    //Set movement createdAt to default and enforce [Timestamp] to map to Postgres xmin system column for optimistic concurrency control
     modelBuilder.Entity<StockLevel>(entity =>{
             
             entity.Property(s => s.Version)
