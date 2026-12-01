@@ -17,6 +17,24 @@ builder.Services.AddHealthChecks()
 
 
 var app = builder.Build();
+
+// Recreaye seeder datasets via dotnet run --seed
+if (args.Contains("seed")){
+    using var scope = app.Services.CreateScope();
+    var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
+
+    Console.WriteLine("Seeindg 1K SKUs across 5 locations into stock_levels...");
+    await DbSeeder.SeedAsync(db);
+
+    Console.WriteLine("Bulk inserting 1M rows into movements...");
+    await DbSeeder.BulkInsertAsync(db);
+
+    Console.WriteLine("Seeding Completed!");
+    return;
+}
+
+
+
 app.MapHealthChecks("/health");
 
 app.Run();
