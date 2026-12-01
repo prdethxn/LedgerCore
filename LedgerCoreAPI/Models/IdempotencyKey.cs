@@ -1,6 +1,6 @@
 using System.ComponentModel.DataAnnotations;
 using System.ComponentModel.DataAnnotations.Schema;
-namespace LedgerCore.Models;
+namespace LedgerCoreAPI.Models;
 
 [Table("idempotency_keys")]
 public class IdempotencyKey

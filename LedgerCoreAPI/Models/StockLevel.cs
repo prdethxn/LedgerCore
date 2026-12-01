@@ -1,7 +1,7 @@
 using Microsoft.EntityFrameworkCore;
 using System.ComponentModel.DataAnnotations.Schema;
 using System.ComponentModel.DataAnnotations;
-namespace LedgerCore.Models;
+namespace LedgerCoreAPI.Models;
 
 [Table("stock_levels")]
 [PrimaryKey(nameof(Sku), nameof(LocationId))]

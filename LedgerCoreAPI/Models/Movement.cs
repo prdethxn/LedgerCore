@@ -1,14 +1,14 @@
 using System.ComponentModel.DataAnnotations;
 using System.ComponentModel.DataAnnotations.Schema;
-namespace LedgerCore.Models;
+namespace LedgerCoreAPI.Models;
 
-[Table("Movements")]
+[Table("movements")]
 public class Movement
 {
     [Key]
     [DatabaseGenerated(DatabaseGeneratedOption.Identity)]
     public long Id { get; set; }
-    public string Sku { get; set; }
+    public string Sku { get; set; } = string.Empty;
     public int LocationId { get; set; }
     public int Delta { get; set; }
     public int ReservedDelta { get; set; }

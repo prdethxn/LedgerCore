@@ -1,6 +1,6 @@
-namespace LedgerCore.Models;
+namespace LedgerCoreAPI.Models;
 
-public enum MovementTypes
+public enum MovementType
 {
     RECEIVE,
     RESERVE,
