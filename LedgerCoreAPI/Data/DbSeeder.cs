@@ -31,4 +31,27 @@ public static class DbSeeder{
         await db.StockLevels.AddRangeAsync(stockLevels);
         await db.SaveChangesAsync();
     }
+
+    //Directly bulk insert 1M+ rows into movements table using raw Postgres engine
+    public static async Task BulkInsertAsync(AppDbContext db, int numRows = 1_000_000)
+    {
+        //Wipe existing rows
+        await db.Database.ExecuteSqlRawAsync("TRUNCATE TABLE movements RESTART IDENTITY;");
+
+        //insert rows 1..NumRows
+        var sql = $"""
+            INSERT INTO movements ("Sku", "LocationId", "Delta", "ReservedDelta", "Type", "CreatedAt")
+            SELECT
+                'SKU-' || LPAD(((gs % 1000) + 1)::text, 3, '0'),
+                (gs % 5) + 1,
+                10,
+                0,
+                'RECEIVE',
+                NOW() - (({numRows} - gs) * interval '1 second')
+            FROM generate_series(1, {numRows}) AS gs;
+        """;
+        await db.Database.ExecuteSqlRawAsync(sql);
+
+
+    }
 }
