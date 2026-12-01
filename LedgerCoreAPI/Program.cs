@@ -1,5 +1,6 @@
 using Microsoft.EntityFrameworkCore;
 using LedgerCoreAPI.Data;
+using LedgerCoreAPI.Endpoints;
 
 var builder = WebApplication.CreateBuilder(args);
 
@@ -36,5 +37,6 @@ if (args.Contains("seed")){
 
 
 app.MapHealthChecks("/health");
+app.MapStockEndpoints();
 
 app.Run();
