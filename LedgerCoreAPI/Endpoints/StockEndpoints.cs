@@ -13,7 +13,8 @@ public static class StockEndpoints
         MovementType type,
         int delta,
         int reservedDelta,
-        Func<StockLevel, string?> validate)
+        Func<StockLevel, string?> validate,
+        bool rowExists = false)
     {
         if (request.Quantity <= 0)
         {
@@ -24,9 +25,20 @@ public static class StockEndpoints
 
         var stockLevel = await db.StockLevels.FindAsync(request.Sku, request.LocationId);
 
+        //Recive has to make a new row if it does not exist, other operations should return 404
         if (stockLevel == null)
-        {
-            return Results.NotFound(new {error = $"SKU' {request.Sku}' not found at location {request.LocationId}."});
+        {   if (!rowExists)
+            {
+                return Results.NotFound(new {error = $"Stock level for SKU '{request.Sku}' at location {request.LocationId} does not exist."});
+            }
+            stockLevel = new StockLevel
+            {
+                Sku = request.Sku,
+                LocationId = request.LocationId,
+                OnHand = 0,
+                Reserved = 0
+            };
+            db.StockLevels.Add(stockLevel);
         }
 
         var validationError = validate(stockLevel);
@@ -70,7 +82,54 @@ public static class StockEndpoints
 
     public static void MapStockEndpoints(this WebApplication app)
     {
+        app.MapPost("/api/stock/receive", async (ReceiveStockRequest request, AppDbContext db) =>
+        {
+            return await ExecuteStockOperationAsync(
+                new StockOperationRequest(request.Sku, request.LocationId, request.Quantity, request.IdempotencyKey, request.Metadata),
+                db,
+                MovementType.RECEIVE,
+                delta: request.Quantity,
+                reservedDelta: 0,
+                validate: stockLevel => null,
+                rowExists: true);
+        });
         
+
+        app.MapPost("/api/stock/reserve", async (StockOperationRequest request, AppDbContext db) =>
+        {
+            return await ExecuteStockOperationAsync(
+                request,
+                db,
+                MovementType.RESERVE,
+                delta: 0,
+                reservedDelta: request.Quantity,
+                validate: stockLevel => (stockLevel.OnHand - stockLevel.Reserved) < request.Quantity ? $"Not enough avaliable stock to reserve. Avaliable: {stockLevel.OnHand - stockLevel.Reserved}, Requested: {request.Quantity}" : 
+               (null) 
+            );
+        });
+
+        app.MapPost("/api/stock/release", async (StockOperationRequest request, AppDbContext db) =>
+        {
+            return await ExecuteStockOperationAsync(
+                request,
+                db,
+                MovementType.RELEASE,
+                delta: 0,
+                reservedDelta: -request.Quantity,
+                validate: stockLevel => (stockLevel.Reserved < request.Quantity ? $"Not enough reserved stock to release. Reserved: {stockLevel.Reserved}, Requested: {request.Quantity}" : null)
+            );
+        });
+
+        app.MapPost("/api/stock/ship", async( StockOperationRequest request, AppDbContext db) =>
+        {
+            return await ExecuteStockOperationAsync(
+                request,
+                db,
+                MovementType.SHIP,
+                delta: -request.Quantity,
+                reservedDelta: -request.Quantity,
+                validate: stockLevel => (stockLevel.Reserved < request.Quantity ? $"Not enough reserved stock to ship. Reserved: {stockLevel.Reserved}, Requested: {request.Quantity}" : null)); 
+        });
     }
     
 }
