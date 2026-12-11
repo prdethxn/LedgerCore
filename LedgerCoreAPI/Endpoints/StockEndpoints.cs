@@ -6,69 +6,71 @@ namespace LedgerCoreAPI.Endpoints;
 
 public static class StockEndpoints
 {
+
+    private static async Task<IResult> ExecuteStockOperationAsync(
+        StockOperationRequest request,
+        AppDbContext db,
+        MovementType type,
+        int delta,
+        int reservedDelta,
+        Func<StockLevel, string?> validate)
+    {
+        if (request.Quantity <= 0)
+        {
+            return Results.BadRequest(new { error = "Quantity must be greater than zero."});
+        }
+        //Start DB transcation to make all operaitons atomic
+        await using var transaction = await db.Database.BeginTransactionAsync();
+
+        var stockLevel = await db.StockLevels.FindAsync(request.Sku, request.LocationId);
+
+        if (stockLevel == null)
+        {
+            return Results.NotFound(new {error = $"SKU' {request.Sku}' not found at location {request.LocationId}."});
+        }
+
+        var validationError = validate(stockLevel);
+        if (validationError != null)
+        {
+            return Results.BadRequest(new { error = validationError });
+        }
+
+        stockLevel.OnHand += delta;
+        stockLevel.Reserved += reservedDelta;
+        await db.SaveChangesAsync();
+
+        var movement = new Movement
+        {
+            Sku = request.Sku,
+            LocationId = request.LocationId,
+            Delta = delta,
+            ReservedDelta = reservedDelta,
+            Type = type,
+            IdempotencyKey = request.IdempotencyKey,
+            Metadata = request.Metadata
+        };
+        db.Movements.Add(movement);
+        await db.SaveChangesAsync();
+        
+        await transaction.CommitAsync();
+        return Results.Ok(ToStockResponse(movement.Id, stockLevel));
+    }
+
+    //Allow all endpoints to return same JSON format
+    private static object ToStockResponse(long movementId, StockLevel stockLevel) => new
+    {
+        MovementId = movementId,
+        Sku = stockLevel.Sku,
+        LocationId = stockLevel.LocationId,
+        OnHand = stockLevel.OnHand,
+        Reserved = stockLevel.Reserved,
+        Available = stockLevel.OnHand - stockLevel.Reserved 
+    };
+
+
     public static void MapStockEndpoints(this WebApplication app)
     {
-        //Record incoming inventory by automatically updating current stock summary
-        app.MapPost("/api/stock/receive", async (ReceiveStockRequest request, AppDbContext db) =>
-        {
-            if (request.Quantity <= 0)
-            {
-                return Results.BadRequest("Quantity must be greater than 0.");
-            }
-
-            //Wrap both writes into a single transaction for atomicity
-            await using var tx = await db.Database.BeginTransactionAsync();
-
-            //read stock summary (creating SKU/location row if not already exists)
-            var stockLevel = await db.StockLevels.FindAsync(request.Sku, request.LocationId);
-
-            if (stockLevel == null)
-            {
-                stockLevel = new StockLevel
-                {
-                    Sku = request.Sku,
-                    LocationId = request.LocationId,
-                    OnHand = request.Quantity,
-                    Reserved = 0
-                };
-                db.StockLevels.Add(stockLevel);
-            }
-            else
-            {
-                stockLevel.OnHand += request.Quantity;
-            }
-
-            await db.SaveChangesAsync();
-
-            //Append immutable movement record so ledger can be reconstructed from history
-            var movement = new Movement
-            {
-                Sku = request.Sku,
-                LocationId = request.LocationId,
-                Delta = request.Quantity,
-                ReservedDelta = 0,
-                Type = MovementType.RECEIVE,
-                Metadata = request.Metadata,
-                IdempotencyKey = request.IdempotencyKey
-            };
-            db.Movements.Add(movement);
-
-            await db.SaveChangesAsync();
-
-            //Make both writes permanent together
-            await tx.CommitAsync();
-
-            //Derive available stock on the fly rather than storing in DB
-            return Results.Ok(new
-            {
-                movementId = movement.Id,
-                sku = stockLevel.Sku,
-                locationId = stockLevel.LocationId,
-                onHand = stockLevel.OnHand,
-                reserved = stockLevel.Reserved,
-                available = stockLevel.OnHand - stockLevel.Reserved
-            });
-        });  
+        
     }
     
 }
