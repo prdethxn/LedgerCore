@@ -16,6 +16,6 @@ public class Movement
     public Guid? TransferId { get; set; }
     public string? IdempotencyKey { get; set; }
     public DateTimeOffset CreatedAt { get; set; }
-     [Column(TypeName = "jsonb")]
+    [Column(TypeName = "jsonb")]
     public string? Metadata { get; set; }
 }

@@ -2,9 +2,11 @@ using LedgerCoreAPI.Models;
 using Microsoft.EntityFrameworkCore;
 namespace LedgerCoreAPI.Data;
 
-public static class DbSeeder{
+public static class DbSeeder
+{
     //Seed 1K SKUs across 5 locations (5K rows total) into stock_levels
-    public static async Task SeedAsync(AppDbContext db){
+    public static async Task SeedAsync(AppDbContext db)
+    {
         //Wipe existing rows to prevent duplicate PK errors
         await db.Database.ExecuteSqlRawAsync("TRUNCATE TABLE stock_levels;");
 
@@ -13,7 +15,7 @@ public static class DbSeeder{
 
         for (int skuNum = 1; skuNum <= 1000; skuNum++)
         {
-            //Fomrats 1-> "SKU-001", 358 -> "SKU-358
+            //Formats 1-> "SKU-001", 358 -> "SKU-358
             string sku = $"SKU-{skuNum:D3}";
             for (int locationNum = 1; locationNum <= 5; locationNum++)
             {

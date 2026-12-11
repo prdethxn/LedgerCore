@@ -6,69 +6,130 @@ namespace LedgerCoreAPI.Endpoints;
 
 public static class StockEndpoints
 {
-    public static void MapStockEndpoints(this WebApplication app)
+
+    private static async Task<IResult> ExecuteStockOperationAsync(
+        StockOperationRequest request,
+        AppDbContext db,
+        MovementType type,
+        int delta,
+        int reservedDelta,
+        Func<StockLevel, string?> validate,
+        bool rowExists = false)
     {
-        //Record incoming inventory by automically updating current stock summary
-        app.MapPost("/api/stock/receive", async (ReceiveStockRequest request, AppDbContext db) =>
+        if (request.Quantity <= 0)
         {
-            if (request.Quantity <= 0)
+            return Results.BadRequest(new { error = "Quantity must be greater than zero."});
+        }
+        //Start DB transcation to make all operaitons atomic
+        await using var transaction = await db.Database.BeginTransactionAsync();
+
+        var stockLevel = await db.StockLevels.FindAsync(request.Sku, request.LocationId);
+
+        //Recive has to make a new row if it does not exist, other operations should return 404
+        if (stockLevel == null)
+        {   if (!rowExists)
             {
-                return Results.BadRequest("Quantity must be greater than 0.");
+                return Results.NotFound(new {error = $"Stock level for SKU '{request.Sku}' at location {request.LocationId} does not exist."});
             }
-
-            //Wrap both writes into a singel transation for atomicity
-            await using var tx = await db.Database.BeginTransactionAsync();
-
-            //read stock ummary (creating SKU/location row if not alrady exists)
-            var stockLevel = await db.StockLevels.FindAsync(request.Sku, request.LocationId);
-
-            if (stockLevel == null)
-            {
-                stockLevel = new StockLevel
-                {
-                    Sku = request.Sku,
-                    LocationId = request.LocationId,
-                    OnHand = request.Quantity,
-                    Reserved = 0
-                };
-                db.StockLevels.Add(stockLevel);
-            }
-            else
-            {
-                stockLevel.OnHand += request.Quantity;
-            }
-
-            await db.SaveChangesAsync();
-
-            //Append immutable movement record so ledgre can be reconstructed from history
-            var movement = new Movement
+            stockLevel = new StockLevel
             {
                 Sku = request.Sku,
                 LocationId = request.LocationId,
-                Delta = request.Quantity,
-                ReservedDelta = 0,
-                Type = MovementType.RECEIVE,
-                Metadata = request.Metadata,
-                IdempotencyKey = request.IdempotencyKey
+                OnHand = 0,
+                Reserved = 0
             };
-            db.Movements.Add(movement);
+            db.StockLevels.Add(stockLevel);
+        }
 
-            await db.SaveChangesAsync();
+        var validationError = validate(stockLevel);
+        if (validationError != null)
+        {
+            return Results.BadRequest(new { error = validationError });
+        }
 
-            //Make both writes permanent together
-            await tx.CommitAsync();
+        stockLevel.OnHand += delta;
+        stockLevel.Reserved += reservedDelta;
+        await db.SaveChangesAsync();
 
-            //Derive avaliable stock on the fly rather than storing in DB
-            return Results.Ok(new
-            {
-                movementId = movement.Id,
-                sku = stockLevel.Sku,
-                locationId = stockLevel.LocationId,
-                onHand = stockLevel.OnHand,
-                reserved = stockLevel.Reserved,
-                available = stockLevel.OnHand - stockLevel.Reserved
-            });
-        });  
+        var movement = new Movement
+        {
+            Sku = request.Sku,
+            LocationId = request.LocationId,
+            Delta = delta,
+            ReservedDelta = reservedDelta,
+            Type = type,
+            IdempotencyKey = request.IdempotencyKey,
+            Metadata = request.Metadata
+        };
+        db.Movements.Add(movement);
+        await db.SaveChangesAsync();
+        
+        await transaction.CommitAsync();
+        return Results.Ok(ToStockResponse(movement.Id, stockLevel));
+    }
+
+    //Allow all endpoints to return same JSON format
+    private static object ToStockResponse(long movementId, StockLevel stockLevel) => new
+    {
+        MovementId = movementId,
+        Sku = stockLevel.Sku,
+        LocationId = stockLevel.LocationId,
+        OnHand = stockLevel.OnHand,
+        Reserved = stockLevel.Reserved,
+        Available = stockLevel.OnHand - stockLevel.Reserved 
+    };
+
+
+    public static void MapStockEndpoints(this WebApplication app)
+    {
+        app.MapPost("/api/stock/receive", async (ReceiveStockRequest request, AppDbContext db) =>
+        {
+            return await ExecuteStockOperationAsync(
+                new StockOperationRequest(request.Sku, request.LocationId, request.Quantity, request.IdempotencyKey, request.Metadata),
+                db,
+                MovementType.RECEIVE,
+                delta: request.Quantity,
+                reservedDelta: 0,
+                validate: stockLevel => null,
+                rowExists: true);
+        });
+        
+
+        app.MapPost("/api/stock/reserve", async (StockOperationRequest request, AppDbContext db) =>
+        {
+            return await ExecuteStockOperationAsync(
+                request,
+                db,
+                MovementType.RESERVE,
+                delta: 0,
+                reservedDelta: request.Quantity,
+                validate: stockLevel => (stockLevel.OnHand - stockLevel.Reserved) < request.Quantity ? $"Not enough avaliable stock to reserve. Avaliable: {stockLevel.OnHand - stockLevel.Reserved}, Requested: {request.Quantity}" : 
+               (null) 
+            );
+        });
+
+        app.MapPost("/api/stock/release", async (StockOperationRequest request, AppDbContext db) =>
+        {
+            return await ExecuteStockOperationAsync(
+                request,
+                db,
+                MovementType.RELEASE,
+                delta: 0,
+                reservedDelta: -request.Quantity,
+                validate: stockLevel => (stockLevel.Reserved < request.Quantity ? $"Not enough reserved stock to release. Reserved: {stockLevel.Reserved}, Requested: {request.Quantity}" : null)
+            );
+        });
+
+        app.MapPost("/api/stock/ship", async( StockOperationRequest request, AppDbContext db) =>
+        {
+            return await ExecuteStockOperationAsync(
+                request,
+                db,
+                MovementType.SHIP,
+                delta: -request.Quantity,
+                reservedDelta: -request.Quantity,
+                validate: stockLevel => (stockLevel.Reserved < request.Quantity ? $"Not enough reserved stock to ship. Reserved: {stockLevel.Reserved}, Requested: {request.Quantity}" : null)); 
+        });
     }
     
 }
