@@ -2,6 +2,7 @@ using LedgerCoreAPI.Data;
 using LedgerCoreAPI.DTOs;
 using LedgerCoreAPI.Models;
 using Microsoft.EntityFrameworkCore;
+using System.Text.Json;
 namespace LedgerCoreAPI.Endpoints;
 
 public static class StockEndpoints
@@ -130,7 +131,38 @@ public static class StockEndpoints
                 reservedDelta: -request.Quantity,
                 validate: stockLevel => (stockLevel.Reserved < request.Quantity ? $"Not enough reserved stock to ship. Reserved: {stockLevel.Reserved}, Requested: {request.Quantity}" : null)); 
         });
-    }
-    
+
+        //Adjust applies signed correct (+n/-n) with a mandatory reason
+        app.MapPost("/api/stock/adjust", async (AdjustStockRequest request, AppDbContext db) =>
+        {
+            if (request.Delta == 0)
+            {
+                return Results.BadRequest(new {error = "Delta cannot be zero. "});
+            }
+
+            if (string.IsNullOrWhiteSpace(request.Reason))
+            {
+                return Results.BadRequest(new { error = "A reason is required for stock adjustments."});
+            }
+
+            //Serialise as valid JSON, as Movement.Metadata is mapped to Postgres jsonb
+            var metadataJson = JsonSerializer.Serialize(new {reason = request.Reason.Trim()});
+
+            return await ExecuteStockOperationAsync(
+                new StockOperationRequest(
+                    request.Sku,
+                    request.LocationId,
+                    Math.Abs(request.Delta), //passes the > 0 guard in ExecuteStockOperation Helper Function
+                    request.IdempotencyKey,
+                    metadataJson
+                ),
+                db,
+                MovementType.ADJUST,
+                delta: request.Delta,
+                reservedDelta: 0,
+                validate: stockLevel => (stockLevel.OnHand + request.Delta) < stockLevel.Reserved ? $"Adjustment would take OnHand ({stockLevel.OnHand + request.Delta}) below Reserved ({stockLevel.Reserved})" : null);
+        });
+
+    } 
 }
 
