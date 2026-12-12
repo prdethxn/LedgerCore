@@ -1,5 +1,5 @@
 namespace LedgerCoreAPI.DTOs;
-//Request payload for transferring stock from 1 location ot another
+//Request payload for transferring stock from 1 location to another
 public record TransferStockRequest(
     string Sku,
     int FromLocationId,
