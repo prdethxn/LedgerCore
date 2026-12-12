@@ -253,6 +253,120 @@ public static class StockEndpoints
             });
 
         });
+
+        //Get stock across all locations for a single SKU
+        app.MapGet("/api/stock/{sku}", async(string sku, AppDbContext db) =>
+        {
+            var levels = await db.StockLevels
+                .AsNoTracking()
+                .Where(s => s.Sku == sku)
+                .OrderBy(s => s.LocationId)
+                .Select( s=> new
+                {
+                    locationId = s.LocationId,
+                    onHand = s.OnHand,
+                    reserved = s.Reserved,
+                    avaliable = s.OnHand - s.Reserved
+                })
+                .ToListAsync();
+            
+            if (levels.Count == 0)
+            {
+                return Results.NotFound(new { error = $"No stock records found for SKU '{sku}'." });
+            }
+
+            return Results.Ok(new
+            {
+                sku,
+                totalOnHand = levels.Sum(l => l.onHand),
+                totalReserved = levels.Sum(l => l.reserved),
+                totalAvaliable = levels.Sum(l => l.avaliable),
+                locations = levels
+            });
+    
+        });
+
+        //Using keyset pagination for effeicency, filter movement history bgy SKY and date range.
+        app.MapGet("/api/movements", async(
+            string sku,
+            DateTimeOffset? from,
+            DateTimeOffset? to,
+            DateTimeOffset? afterCreatedAt,
+            long? afterId,
+            AppDbContext db,
+            int limit = 50) =>
+        {
+            if (string.IsNullOrWhiteSpace(sku))
+            {
+                return Results.BadRequest(new {error = "Query parameter 'sku' is required."});
+            }
+            //calmp page size to prevent overly large requests or errors from negative numebrs
+            var pageSize = limit <= 0 ? 50 : Math.Min(limit, 200);
+            
+            var query = db.Movements
+                .AsNoTracking()
+                .Where(m => m.Sku == sku);
+            
+            if (from.HasValue)
+            {
+                query = query.Where(m => m.CreatedAt >= from.Value);
+            }
+
+            if (to.HasValue)
+            {
+                query = query.Where(m => m.CreatedAt <= to.Value);
+            }
+
+            //Jump past past (CreatedAt, id) seen using the composite index
+            if (afterCreatedAt.HasValue && afterId.HasValue)
+            {
+                query = query.Where(m =>
+                m.CreatedAt > afterCreatedAt.Value ||
+                (m.CreatedAt == afterCreatedAt.Value && m.Id > afterId.Value));
+            }
+
+            else if (afterCreatedAt.HasValue || afterId.HasValue)
+            {
+                return Results.BadRequest(new {error = "Both 'afterCreatedAt' and 'afterId' must be provided together for keyset pagination."});
+            }
+
+            //Attempt to fetch one extra row to check if another page existd without a slow COUNT(*)
+            var items = await query
+                .OrderBy(m => m.CreatedAt)
+                .ThenBy(m => m.Id)
+                .Take(pageSize + 1)
+                .Select(m => new
+                {
+                    id = m.Id,
+                    sku = m.Sku,
+                    locationId = m.LocationId,
+                    delta = m.Delta,
+                    reservedDelta = m.ReservedDelta,
+                    type = m.Type.ToString(),
+                    transferId = m.TransferId,
+                    idempotencyKey = m.IdempotencyKey,
+                    createdAt = m.CreatedAt,
+                    metadata = m.Metadata  
+                })
+                .ToListAsync();
+            
+            var hasMore = items.Count > pageSize;
+            if (hasMore)
+            {
+                items.RemoveAt(items.Count - 1);
+            }
+
+            var last = items.LastOrDefault();
+
+            return Results.Ok(new
+            {
+                items,
+                hasMore,
+                nextCursor = hasMore && last is not null ? new {afterCreatedAt = last.createdAt, afterId = last.id} : null
+            });
+        }); 
+
+        
     } 
 }
 
