@@ -2,6 +2,8 @@ using LedgerCoreAPI.Data;
 using LedgerCoreAPI.DTOs;
 using LedgerCoreAPI.Models;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Query.SqlExpressions;
+using System.Text.Json;
 namespace LedgerCoreAPI.Endpoints;
 
 public static class StockEndpoints
@@ -130,7 +132,127 @@ public static class StockEndpoints
                 reservedDelta: -request.Quantity,
                 validate: stockLevel => (stockLevel.Reserved < request.Quantity ? $"Not enough reserved stock to ship. Reserved: {stockLevel.Reserved}, Requested: {request.Quantity}" : null)); 
         });
-    }
-    
+
+        //Adjust applies signed correct (+n/-n) with a mandatory reason
+        app.MapPost("/api/stock/adjust", async (AdjustStockRequest request, AppDbContext db) =>
+        {
+            if (request.Delta == 0)
+            {
+                return Results.BadRequest(new {error = "Delta cannot be zero. "});
+            }
+
+            if (string.IsNullOrWhiteSpace(request.Reason))
+            {
+                return Results.BadRequest(new { error = "A reason is required for stock adjustments."});
+            }
+
+            //Serialise as valid JSON, as Movement.Metadata is mapped to Postgres jsonb
+            var metadataJson = JsonSerializer.Serialize(new {reason = request.Reason.Trim()});
+
+            return await ExecuteStockOperationAsync(
+                new StockOperationRequest(
+                    request.Sku,
+                    request.LocationId,
+                    Math.Abs(request.Delta), //passes the > 0 guard in ExecuteStockOperation Helper Function
+                    request.IdempotencyKey,
+                    metadataJson
+                ),
+                db,
+                MovementType.ADJUST,
+                delta: request.Delta,
+                reservedDelta: 0,
+                validate: stockLevel => (stockLevel.OnHand + request.Delta) < stockLevel.Reserved ? $"Adjustment would take OnHand ({stockLevel.OnHand + request.Delta}) below Reserved ({stockLevel.Reserved})" : null);
+        });
+
+        //Transfer moves avaliable stock for a single SKU between two locations (atomic transaction)
+        app.MapPost("/api/stock/transfer", async (TransferStockRequest request, AppDbContext db) =>
+        {
+            if (request.Quantity <= 0)
+            {
+                return Results.BadRequest(new {error = "Quantity must be greater than zero."});
+            }
+
+            if (request.FromLocationId == request.ToLocationId)
+            {
+                return Results.BadRequest(new {error = "Source and destination cannot be the same"});
+            }
+
+            await using var transaction = await db.Database.BeginTransactionAsync();
+
+            //Verify source location exists and has enough stock
+            var sourceStock = await db.StockLevels.FindAsync(request.Sku, request.FromLocationId);
+
+            if (sourceStock == null)
+            {
+             return Results.NotFound(new { error = $"Source stock for SKU '{request.Sku}' at location {request.FromLocationId} does not exist." });
+            }
+
+            var sourceAvailable = sourceStock.OnHand - sourceStock.Reserved;
+            if (sourceAvailable < request.Quantity)
+            {
+            return Results.BadRequest(new { error = $"Insufficient available stock at source location {request.FromLocationId}. Available: {sourceAvailable}, Requested: {request.Quantity}." });
+            }
+
+            //Find/create destination location stock row
+            var destStock = await db.StockLevels.FindAsync(request.Sku, request.ToLocationId);
+            if (destStock == null)
+            {
+
+                destStock = new StockLevel
+                {
+                    Sku = request.Sku,
+                    LocationId = request.ToLocationId,
+                    OnHand = 0,
+                    Reserved = 0
+                };
+                db.StockLevels.Add(destStock);
+            }
+
+            //Apply balance chnages across locations
+            sourceStock.OnHand -= request.Quantity;
+            destStock.OnHand += request.Quantity;
+            await db.SaveChangesAsync();
+            //write double-entry movement rows linked by a dshared id
+            var transferId = Guid.NewGuid();
+
+            var outboundMovement = new Movement
+            {
+                Sku = request.Sku,
+                LocationId = request.FromLocationId,
+                Delta = -request.Quantity,
+                ReservedDelta = 0,
+                Type = MovementType.TRANSFER,
+                TransferId = transferId,
+                IdempotencyKey = request.IdempotencyKey,
+                Metadata = request.Metadata
+            };
+
+            var inboundMovement = new Movement
+            {
+                Sku = request.Sku,
+                LocationId = request.ToLocationId,
+                Delta = request.Quantity,
+                ReservedDelta = 0,
+                Type = MovementType.TRANSFER,
+                TransferId = transferId,
+                IdempotencyKey = request.IdempotencyKey,
+                Metadata = request.Metadata
+            };
+
+            db.Movements.AddRange(outboundMovement, inboundMovement);
+            await db.SaveChangesAsync();
+            await transaction.CommitAsync();
+
+            return Results.Ok(new
+            {
+                transferId,
+                sku = request.Sku,
+                quantity = request.Quantity,
+                from = ToStockResponse(outboundMovement.Id, sourceStock),
+                to = ToStockResponse(inboundMovement.Id, destStock)
+            });
+
+        });
+    } 
 }
 

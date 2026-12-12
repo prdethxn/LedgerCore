@@ -15,3 +15,6 @@ public record StockOperationRequest(
     string? IdempotencyKey = null,
     string? Metadata = null
 );
+
+
+
