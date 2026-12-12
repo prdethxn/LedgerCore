@@ -253,6 +253,38 @@ public static class StockEndpoints
             });
 
         });
+
+        //Get stock across all locations for a single SKU
+        app.MapGet("/api/stock/{sku}", async(string sku, AppDbContext db) =>
+        {
+            var levels = await db.StockLevels
+                .AsNoTracking()
+                .Where(s => s.Sku == sku)
+                .OrderBy(s => s.LocationId)
+                .Select( s=> new
+                {
+                    locationId = s.LocationId,
+                    onHand = s.OnHand,
+                    reserved = s.Reserved,
+                    avaliable = s.OnHand - s.Reserved
+                })
+                .ToListAsync();
+            
+            if (levels.Count == 0)
+            {
+                return Results.NotFound(new { error = $"No stock records found for SKU '{sku}'." });
+            }
+
+            return Results.Ok(new
+            {
+                sku,
+                totalOnHand = levels.Sum(l => l.onHand),
+                totalReserved = levels.Sum(l => l.reserved),
+                totalAvaliable = levels.Sum(l => l.avaliable),
+                locations = levels
+            });
+    
+        });
     } 
 }
 
