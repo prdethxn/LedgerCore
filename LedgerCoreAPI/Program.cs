@@ -1,6 +1,8 @@
 using Microsoft.EntityFrameworkCore;
 using LedgerCoreAPI.Data;
 using LedgerCoreAPI.Endpoints;
+using LedgerCoreAPI.Exceptions;
+using Microsoft.AspNetCore.Diagnostics;
 
 var builder = WebApplication.CreateBuilder(args);
 
@@ -19,7 +21,30 @@ builder.Services.AddHealthChecks()
 
 var app = builder.Build();
 
-// Recreaye seeder datasets via dotnet run --seed
+//Map domain failures to HTTP status codes here
+app.UseExceptionHandler(errorApp =>
+{
+    errorApp.Run(async context =>
+    {
+        var exception = context.Features.Get<IExceptionHandlerFeature>()?.Error;
+
+        var (statusCode, errorMessage) = exception switch
+        {
+            InvalidInputException ex => (StatusCodes.Status422UnprocessableEntity, ex.Message),
+            ResourceNotFoundException ex => (StatusCodes.Status404NotFound, ex.Message),
+            InsufficientStockException ex => (StatusCodes.Status409Conflict, ex.Message),
+            BadHttpRequestException ex => (StatusCodes.Status422UnprocessableEntity, ex.Message),
+            _ => (StatusCodes.Status500InternalServerError, "Unexepected error occured.")
+        };
+        context.Response.StatusCode = statusCode;
+        context.Response.ContentType = "application/json";
+        await context.Response.WriteAsJsonAsync(new {error = errorMessage});
+    });
+    
+});
+
+
+// Recreate seeder datasets via dotnet run --seed
 if (args.Contains("seed"))
 {
     using var scope = app.Services.CreateScope();

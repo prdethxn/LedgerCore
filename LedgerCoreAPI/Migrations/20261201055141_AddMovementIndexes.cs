@@ -13,7 +13,7 @@ namespace LedgerCoreAPI.Migrations
             migrationBuilder.CreateIndex(
                 name: "IX_movements_Sku_CreatedAt_Id",
                 table: "movements",
-                columns: new[] { "Sku", "CreatedAt", "Id" });
+                columns: ["Sku", "CreatedAt", "Id"]);
 
             migrationBuilder.CreateIndex(
                 name: "IX_movements_TransferId",

@@ -4,6 +4,7 @@ using LedgerCoreAPI.Models;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Query.SqlExpressions;
 using System.Text.Json;
+using LedgerCoreAPI.Exceptions;
 namespace LedgerCoreAPI.Endpoints;
 
 public static class StockEndpoints
@@ -20,18 +21,19 @@ public static class StockEndpoints
     {
         if (request.Quantity <= 0)
         {
-            return Results.BadRequest(new { error = "Quantity must be greater than zero."});
+            throw new InvalidInputException("Quantity must be greater than zero.");
         }
-        //Start DB transcation to make all operaitons atomic
+        //Start DB transaction to make all operations atomic
         await using var transaction = await db.Database.BeginTransactionAsync();
 
         var stockLevel = await db.StockLevels.FindAsync(request.Sku, request.LocationId);
 
-        //Recive has to make a new row if it does not exist, other operations should return 404
+        //Receive has to make a new row if it does not exist, other operations should return 404
         if (stockLevel == null)
-        {   if (!rowExists)
+        {
+            if (!rowExists)
             {
-                return Results.NotFound(new {error = $"Stock level for SKU '{request.Sku}' at location {request.LocationId} does not exist."});
+                throw new ResourceNotFoundException($"Stock level for SKU '{request.Sku}' at location {request.LocationId} does not exist.");
             }
             stockLevel = new StockLevel
             {
@@ -46,7 +48,7 @@ public static class StockEndpoints
         var validationError = validate(stockLevel);
         if (validationError != null)
         {
-            return Results.BadRequest(new { error = validationError });
+            throw new InsufficientStockException(validationError);
         }
 
         stockLevel.OnHand += delta;
@@ -65,7 +67,7 @@ public static class StockEndpoints
         };
         db.Movements.Add(movement);
         await db.SaveChangesAsync();
-        
+
         await transaction.CommitAsync();
         return Results.Ok(ToStockResponse(movement.Id, stockLevel));
     }
@@ -74,11 +76,11 @@ public static class StockEndpoints
     private static object ToStockResponse(long movementId, StockLevel stockLevel) => new
     {
         MovementId = movementId,
-        Sku = stockLevel.Sku,
-        LocationId = stockLevel.LocationId,
-        OnHand = stockLevel.OnHand,
-        Reserved = stockLevel.Reserved,
-        Available = stockLevel.OnHand - stockLevel.Reserved 
+        stockLevel.Sku,
+        stockLevel.LocationId,
+        stockLevel.OnHand,
+        stockLevel.Reserved,
+        Available = stockLevel.OnHand - stockLevel.Reserved
     };
 
 
@@ -95,7 +97,7 @@ public static class StockEndpoints
                 validate: stockLevel => null,
                 rowExists: true);
         });
-        
+
 
         app.MapPost("/api/stock/reserve", async (StockOperationRequest request, AppDbContext db) =>
         {
@@ -105,8 +107,8 @@ public static class StockEndpoints
                 MovementType.RESERVE,
                 delta: 0,
                 reservedDelta: request.Quantity,
-                validate: stockLevel => (stockLevel.OnHand - stockLevel.Reserved) < request.Quantity ? $"Not enough avaliable stock to reserve. Avaliable: {stockLevel.OnHand - stockLevel.Reserved}, Requested: {request.Quantity}" : 
-               (null) 
+                validate: stockLevel => (stockLevel.OnHand - stockLevel.Reserved) < request.Quantity ? $"Not enough available stock to reserve. Available: {stockLevel.OnHand - stockLevel.Reserved}, Requested: {request.Quantity}" :
+               (null)
             );
         });
 
@@ -122,7 +124,7 @@ public static class StockEndpoints
             );
         });
 
-        app.MapPost("/api/stock/ship", async( StockOperationRequest request, AppDbContext db) =>
+        app.MapPost("/api/stock/ship", async (StockOperationRequest request, AppDbContext db) =>
         {
             return await ExecuteStockOperationAsync(
                 request,
@@ -130,7 +132,7 @@ public static class StockEndpoints
                 MovementType.SHIP,
                 delta: -request.Quantity,
                 reservedDelta: -request.Quantity,
-                validate: stockLevel => (stockLevel.Reserved < request.Quantity ? $"Not enough reserved stock to ship. Reserved: {stockLevel.Reserved}, Requested: {request.Quantity}" : null)); 
+                validate: stockLevel => (stockLevel.Reserved < request.Quantity ? $"Not enough reserved stock to ship. Reserved: {stockLevel.Reserved}, Requested: {request.Quantity}" : null));
         });
 
         //Adjust applies signed correct (+n/-n) with a mandatory reason
@@ -138,16 +140,16 @@ public static class StockEndpoints
         {
             if (request.Delta == 0)
             {
-                return Results.BadRequest(new {error = "Delta cannot be zero. "});
+                throw new InvalidInputException("Delta cannot be zero.");
             }
 
             if (string.IsNullOrWhiteSpace(request.Reason))
             {
-                return Results.BadRequest(new { error = "A reason is required for stock adjustments."});
+                throw new InvalidInputException("A reason is required for stock adjustments.");
             }
 
             //Serialise as valid JSON, as Movement.Metadata is mapped to Postgres jsonb
-            var metadataJson = JsonSerializer.Serialize(new {reason = request.Reason.Trim()});
+            var metadataJson = JsonSerializer.Serialize(new { reason = request.Reason.Trim() });
 
             return await ExecuteStockOperationAsync(
                 new StockOperationRequest(
@@ -164,17 +166,17 @@ public static class StockEndpoints
                 validate: stockLevel => (stockLevel.OnHand + request.Delta) < stockLevel.Reserved ? $"Adjustment would take OnHand ({stockLevel.OnHand + request.Delta}) below Reserved ({stockLevel.Reserved})" : null);
         });
 
-        //Transfer moves avaliable stock for a single SKU between two locations (atomic transaction)
+        //Transfer moves available stock for a single SKU between two locations (atomic transaction)
         app.MapPost("/api/stock/transfer", async (TransferStockRequest request, AppDbContext db) =>
         {
             if (request.Quantity <= 0)
             {
-                return Results.BadRequest(new {error = "Quantity must be greater than zero."});
+                throw new InvalidInputException("Quantity must be greater than zero.");
             }
 
             if (request.FromLocationId == request.ToLocationId)
             {
-                return Results.BadRequest(new {error = "Source and destination cannot be the same"});
+                throw new InvalidInputException("Source and destination cannot be the same.");
             }
 
             await using var transaction = await db.Database.BeginTransactionAsync();
@@ -184,13 +186,13 @@ public static class StockEndpoints
 
             if (sourceStock == null)
             {
-             return Results.NotFound(new { error = $"Source stock for SKU '{request.Sku}' at location {request.FromLocationId} does not exist." });
+                throw new ResourceNotFoundException($"Source stock for SKU '{request.Sku}' at location {request.FromLocationId} does not exist.");
             }
 
             var sourceAvailable = sourceStock.OnHand - sourceStock.Reserved;
             if (sourceAvailable < request.Quantity)
             {
-            return Results.BadRequest(new { error = $"Insufficient available stock at source location {request.FromLocationId}. Available: {sourceAvailable}, Requested: {request.Quantity}." });
+                throw new InsufficientStockException($"Insufficient available stock at source location {request.FromLocationId}. Available: {sourceAvailable}, Requested: {request.Quantity}.");
             }
 
             //Find/create destination location stock row
@@ -208,7 +210,7 @@ public static class StockEndpoints
                 db.StockLevels.Add(destStock);
             }
 
-            //Apply balance chnages across locations
+            //Apply balance changes across locations
             sourceStock.OnHand -= request.Quantity;
             destStock.OnHand += request.Quantity;
             await db.SaveChangesAsync();
@@ -255,24 +257,24 @@ public static class StockEndpoints
         });
 
         //Get stock across all locations for a single SKU
-        app.MapGet("/api/stock/{sku}", async(string sku, AppDbContext db) =>
+        app.MapGet("/api/stock/{sku}", async (string sku, AppDbContext db) =>
         {
             var levels = await db.StockLevels
                 .AsNoTracking()
                 .Where(s => s.Sku == sku)
                 .OrderBy(s => s.LocationId)
-                .Select( s=> new
+                .Select(s => new
                 {
                     locationId = s.LocationId,
                     onHand = s.OnHand,
                     reserved = s.Reserved,
-                    avaliable = s.OnHand - s.Reserved
+                    available = s.OnHand - s.Reserved
                 })
                 .ToListAsync();
-            
+
             if (levels.Count == 0)
             {
-                return Results.NotFound(new { error = $"No stock records found for SKU '{sku}'." });
+                throw new ResourceNotFoundException($"No stock records found for SKU '{sku}'.");
             }
 
             return Results.Ok(new
@@ -280,14 +282,14 @@ public static class StockEndpoints
                 sku,
                 totalOnHand = levels.Sum(l => l.onHand),
                 totalReserved = levels.Sum(l => l.reserved),
-                totalAvaliable = levels.Sum(l => l.avaliable),
+                totalAvailable = levels.Sum(l => l.available),
                 locations = levels
             });
-    
+
         });
 
         //Using keyset pagination for effeicency, filter movement history bgy SKY and date range.
-        app.MapGet("/api/movements", async(
+        app.MapGet("/api/movements", async (
             string sku,
             DateTimeOffset? from,
             DateTimeOffset? to,
@@ -298,15 +300,15 @@ public static class StockEndpoints
         {
             if (string.IsNullOrWhiteSpace(sku))
             {
-                return Results.BadRequest(new {error = "Query parameter 'sku' is required."});
+                throw new InvalidInputException("Query parameter 'sku' is required.");
             }
-            //calmp page size to prevent overly large requests or errors from negative numebrs
+            //clamp page size to prevent overly large requests or errors from negative numbers
             var pageSize = limit <= 0 ? 50 : Math.Min(limit, 200);
-            
+
             var query = db.Movements
                 .AsNoTracking()
                 .Where(m => m.Sku == sku);
-            
+
             if (from.HasValue)
             {
                 query = query.Where(m => m.CreatedAt >= from.Value);
@@ -327,7 +329,7 @@ public static class StockEndpoints
 
             else if (afterCreatedAt.HasValue || afterId.HasValue)
             {
-                return Results.BadRequest(new {error = "Both 'afterCreatedAt' and 'afterId' must be provided together for keyset pagination."});
+                throw new InvalidInputException("Both 'afterCreatedAt' and 'afterId' must be provided together for keyset pagination.");
             }
 
             //Attempt to fetch one extra row to check if another page existd without a slow COUNT(*)
@@ -346,10 +348,10 @@ public static class StockEndpoints
                     transferId = m.TransferId,
                     idempotencyKey = m.IdempotencyKey,
                     createdAt = m.CreatedAt,
-                    metadata = m.Metadata  
+                    metadata = m.Metadata
                 })
                 .ToListAsync();
-            
+
             var hasMore = items.Count > pageSize;
             if (hasMore)
             {
@@ -362,11 +364,11 @@ public static class StockEndpoints
             {
                 items,
                 hasMore,
-                nextCursor = hasMore && last is not null ? new {afterCreatedAt = last.createdAt, afterId = last.id} : null
+                nextCursor = hasMore && last is not null ? new { afterCreatedAt = last.createdAt, afterId = last.id } : null
             });
-        }); 
+        });
 
-        
-    } 
+
+    }
 }
 
