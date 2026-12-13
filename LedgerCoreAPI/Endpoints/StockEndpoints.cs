@@ -37,7 +37,7 @@ public static class StockEndpoints
         }
     }
 
-    private static async Task<IResult> ExecuteStockOperationAsync(
+    private static async Task<IResult> ExecutePessimisticAsync(
         StockOperationRequest request,
         AppDbContext db,
         MovementType type,
@@ -104,7 +104,104 @@ public static class StockEndpoints
 
         await transaction.CommitAsync();
         return Results.Ok(ToStockResponse(movement.Id, stockLevel));
+
     }
+
+    // Pessimistic version of transfer 
+    private static async Task<IResult> TransferPessimisticAsync(TransferStockRequest request, AppDbContext db)
+    {
+        if (request.Quantity <= 0)
+            throw new InvalidInputException("Quantity must be greater than zero.");
+
+        if (request.FromLocationId == request.ToLocationId)
+            throw new InvalidInputException("Source and destination cannot be the same.");
+
+        await using var transaction = await db.Database.BeginTransactionAsync();
+
+        var firstLocationId = Math.Min(request.FromLocationId, request.ToLocationId);
+        var secondLocationId = Math.Max(request.FromLocationId, request.ToLocationId);
+
+        var firstLocked = await db.StockLevels
+            .FromSqlInterpolated($"""
+                SELECT *, xmin FROM stock_levels
+                WHERE "Sku" = {request.Sku} AND "LocationId" = {firstLocationId}
+                FOR UPDATE
+                """)
+            .FirstOrDefaultAsync();
+
+        var secondLocked = await db.StockLevels
+            .FromSqlInterpolated($"""
+                SELECT *, xmin FROM stock_levels
+                WHERE "Sku" = {request.Sku} AND "LocationId" = {secondLocationId}
+                FOR UPDATE
+                """)
+            .FirstOrDefaultAsync();
+
+        var sourceStock = request.FromLocationId == firstLocationId ? firstLocked : secondLocked;
+        var destStock = request.ToLocationId == firstLocationId ? firstLocked : secondLocked;
+
+        if (sourceStock == null)
+            throw new ResourceNotFoundException($"Source stock for SKU '{request.Sku}' at location {request.FromLocationId} does not exist.");
+
+        var sourceAvailable = sourceStock.OnHand - sourceStock.Reserved;
+        if (sourceAvailable < request.Quantity)
+            throw new InsufficientStockException($"Insufficient available stock at source location {request.FromLocationId}. Available: {sourceAvailable}, Requested: {request.Quantity}.");
+
+        if (destStock == null)
+        {
+            destStock = new StockLevel
+            {
+                Sku = request.Sku,
+                LocationId = request.ToLocationId,
+                OnHand = 0,
+                Reserved = 0
+            };
+            db.StockLevels.Add(destStock);
+        }
+
+        sourceStock.OnHand -= request.Quantity;
+        destStock.OnHand += request.Quantity;
+        await db.SaveChangesAsync();
+
+        var transferId = Guid.NewGuid();
+        var outboundMovement = new Movement
+        {
+            Sku = request.Sku,
+            LocationId = request.FromLocationId,
+            Delta = -request.Quantity,
+            ReservedDelta = 0,
+            Type = MovementType.TRANSFER,
+            TransferId = transferId,
+            IdempotencyKey = request.IdempotencyKey,
+            Metadata = request.Metadata
+        };
+
+        var inboundMovement = new Movement
+        {
+            Sku = request.Sku,
+            LocationId = request.ToLocationId,
+            Delta = request.Quantity,
+            ReservedDelta = 0,
+            Type = MovementType.TRANSFER,
+            TransferId = transferId,
+            IdempotencyKey = request.IdempotencyKey,
+            Metadata = request.Metadata
+        };
+
+        db.Movements.AddRange(outboundMovement, inboundMovement);
+        await db.SaveChangesAsync();
+        await transaction.CommitAsync();
+
+        return Results.Ok(new
+        {
+            transferId,
+            sku = request.Sku,
+            quantity = request.Quantity,
+            from = ToStockResponse(outboundMovement.Id, sourceStock),
+            to = ToStockResponse(inboundMovement.Id, destStock)
+        });
+    }
+
 
     //Allow all endpoints to return same JSON format
     private static object ToStockResponse(long movementId, StockLevel stockLevel) => new
@@ -203,68 +300,8 @@ public static class StockEndpoints
         //Transfer moves available stock for a single SKU between two locations (atomic transaction)
         app.MapPost("/api/stock/transfer", async (TransferStockRequest request, AppDbContext db) =>
         {
-            if (request.Quantity <= 0)
-            {
-                throw new InvalidInputException("Quantity must be greater than zero.");
-            }
-
-            if (request.FromLocationId == request.ToLocationId)
-            {
-                throw new InvalidInputException("Source and destination cannot be the same.");
-            }
-
-            await using var transaction = await db.Database.BeginTransactionAsync();
-
-            //Verify source location exists and has enough stock & Find/create destination location stock row
-            var firstLocationId = Math.Min(request.FromLocationId, request.ToLocationId);
-            var secondLocationId = Math.Max(request.FromLocationId, request.ToLocationId);
-
-            //Lock both locations in ASC order to prevent deadlocks
-            var firstLocked = await db.StockLevels
-                .FromSqlInterpolated($"""
-                    SELECT *, xmin FROM stock_levels
-                    WHERE "Sku" = {request.Sku} AND "LocationId" = {firstLocationId}
-                    FOR UPDATE
-                    """)
-                .FirstOrDefaultAsync();
             
-            var secondLocked = await db.StockLevels
-                .FromSqlInterpolated($"""
-                    SELECT *, xmin FROM stock_levels
-                    WHERE "Sku" = {request.Sku} AND "LocationId" = {secondLocationId}
-                    FOR UPDATE
-                    """)
-                .FirstOrDefaultAsync();
-            
-            var sourceStock = request.FromLocationId == firstLocationId ? firstLocked : secondLocked;
-            var destStock = request.ToLocationId == firstLocationId ? firstLocked : secondLocked;
-
-
-
-            if (sourceStock == null)
-            {
-                throw new ResourceNotFoundException($"Source stock for SKU '{request.Sku}' at location {request.FromLocationId} does not exist.");
-            }
-
-            var sourceAvailable = sourceStock.OnHand - sourceStock.Reserved;
-            if (sourceAvailable < request.Quantity)
-            {
-                throw new InsufficientStockException($"Insufficient available stock at source location {request.FromLocationId}. Available: {sourceAvailable}, Requested: {request.Quantity}.");
-            }
-
-            
-            if (destStock == null)
-            {
-
-                destStock = new StockLevel
-                {
-                    Sku = request.Sku,
-                    LocationId = request.ToLocationId,
-                    OnHand = 0,
-                    Reserved = 0
-                };
-                db.StockLevels.Add(destStock);
-            }
+        }
 
             //Apply balance changes across locations
             sourceStock.OnHand -= request.Quantity;
