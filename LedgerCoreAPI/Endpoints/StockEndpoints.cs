@@ -475,6 +475,37 @@ public static class StockEndpoints
         //endpoint to read number of retires
         app.MapGet("/api/debug/retries", () => Results.Ok(new { totalRetries = Interlocked.Read(ref _totalOptimisticRetries) }));
  
+         // Get stock across all locations for a single SKU
+        app.MapGet("/api/stock/{sku}", async (string sku, AppDbContext db) =>
+        {
+            var levels = await db.StockLevels
+                .AsNoTracking()
+                .Where(s => s.Sku == sku)
+                .OrderBy(s => s.LocationId)
+                .Select(s => new
+                {
+                    locationId = s.LocationId,
+                    onHand = s.OnHand,
+                    reserved = s.Reserved,
+                    available = s.OnHand - s.Reserved
+                })
+                .ToListAsync();
+
+            if (levels.Count == 0)
+            {
+                throw new ResourceNotFoundException($"No stock records found for SKU '{sku}'.");
+            }
+
+            return Results.Ok(new
+            {
+                sku,
+                totalOnHand = levels.Sum(l => l.onHand),
+                totalReserved = levels.Sum(l => l.reserved),
+                totalAvailable = levels.Sum(l => l.available),
+                locations = levels
+            });
+        });
+
     
         //Using keyset pagination for effeicency, filter movement history bgy SKY and date range.
         app.MapGet("/api/movements", async (
