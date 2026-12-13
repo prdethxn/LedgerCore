@@ -4,6 +4,7 @@ using LedgerCoreAPI.Models;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Query.SqlExpressions;
 using System.Text.Json;
+using LedgerCoreAPI.Exceptions;
 namespace LedgerCoreAPI.Endpoints;
 
 public static class StockEndpoints
@@ -20,7 +21,7 @@ public static class StockEndpoints
     {
         if (request.Quantity <= 0)
         {
-            return Results.BadRequest(new { error = "Quantity must be greater than zero." });
+            throw new InvalidInputException("Quantity must be greater than zero.");
         }
         //Start DB transaction to make all operations atomic
         await using var transaction = await db.Database.BeginTransactionAsync();
@@ -32,7 +33,7 @@ public static class StockEndpoints
         {
             if (!rowExists)
             {
-                return Results.NotFound(new { error = $"Stock level for SKU '{request.Sku}' at location {request.LocationId} does not exist." });
+                throw new ResourceNotFoundException($"Stock level for SKU '{request.Sku}' at location {request.LocationId} does not exist.");
             }
             stockLevel = new StockLevel
             {
@@ -47,7 +48,7 @@ public static class StockEndpoints
         var validationError = validate(stockLevel);
         if (validationError != null)
         {
-            return Results.BadRequest(new { error = validationError });
+            throw new InsufficientStockException(validationError);
         }
 
         stockLevel.OnHand += delta;
@@ -139,12 +140,12 @@ public static class StockEndpoints
         {
             if (request.Delta == 0)
             {
-                return Results.BadRequest(new { error = "Delta cannot be zero. " });
+                throw new InvalidInputException("Delta cannot be zero.");
             }
 
             if (string.IsNullOrWhiteSpace(request.Reason))
             {
-                return Results.BadRequest(new { error = "A reason is required for stock adjustments." });
+                throw new InvalidInputException("A reason is required for stock adjustments.");
             }
 
             //Serialise as valid JSON, as Movement.Metadata is mapped to Postgres jsonb
@@ -170,12 +171,12 @@ public static class StockEndpoints
         {
             if (request.Quantity <= 0)
             {
-                return Results.BadRequest(new { error = "Quantity must be greater than zero." });
+                throw new InvalidInputException("Quantity must be greater than zero.");
             }
 
             if (request.FromLocationId == request.ToLocationId)
             {
-                return Results.BadRequest(new { error = "Source and destination cannot be the same" });
+                throw new InvalidInputException("Source and destination cannot be the same.");
             }
 
             await using var transaction = await db.Database.BeginTransactionAsync();
@@ -185,13 +186,13 @@ public static class StockEndpoints
 
             if (sourceStock == null)
             {
-                return Results.NotFound(new { error = $"Source stock for SKU '{request.Sku}' at location {request.FromLocationId} does not exist." });
+                throw new ResourceNotFoundException($"Source stock for SKU '{request.Sku}' at location {request.FromLocationId} does not exist.");
             }
 
             var sourceAvailable = sourceStock.OnHand - sourceStock.Reserved;
             if (sourceAvailable < request.Quantity)
             {
-                return Results.BadRequest(new { error = $"Insufficient available stock at source location {request.FromLocationId}. Available: {sourceAvailable}, Requested: {request.Quantity}." });
+                throw new InsufficientStockException($"Insufficient available stock at source location {request.FromLocationId}. Available: {sourceAvailable}, Requested: {request.Quantity}.");
             }
 
             //Find/create destination location stock row
@@ -273,7 +274,7 @@ public static class StockEndpoints
 
             if (levels.Count == 0)
             {
-                return Results.NotFound(new { error = $"No stock records found for SKU '{sku}'." });
+                throw new ResourceNotFoundException($"No stock records found for SKU '{sku}'.");
             }
 
             return Results.Ok(new
@@ -299,7 +300,7 @@ public static class StockEndpoints
         {
             if (string.IsNullOrWhiteSpace(sku))
             {
-                return Results.BadRequest(new { error = "Query parameter 'sku' is required." });
+                throw new InvalidInputException("Query parameter 'sku' is required.");
             }
             //clamp page size to prevent overly large requests or errors from negative numbers
             var pageSize = limit <= 0 ? 50 : Math.Min(limit, 200);
@@ -328,7 +329,7 @@ public static class StockEndpoints
 
             else if (afterCreatedAt.HasValue || afterId.HasValue)
             {
-                return Results.BadRequest(new { error = "Both 'afterCreatedAt' and 'afterId' must be provided together for keyset pagination." });
+                throw new InvalidInputException("Both 'afterCreatedAt' and 'afterId' must be provided together for keyset pagination.");
             }
 
             //Attempt to fetch one extra row to check if another page existd without a slow COUNT(*)
