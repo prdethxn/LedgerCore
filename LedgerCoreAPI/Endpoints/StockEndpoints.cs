@@ -9,6 +9,33 @@ namespace LedgerCoreAPI.Endpoints;
 
 public static class StockEndpoints
 {
+    //counter to measure how many reties occur under load
+    private static long _totalOptimisticRetries = 0;
+    //Retries an atomic DB operation with backoff and jitter (optimistic concurrency)
+    private static async Task<(T Result, int Retries)> ExecuteWithOptimisticRetryAsync<T>(
+        AppDbContext db,
+        Func<Task<T>> operation,
+        int maxRetires = 25)
+    {
+        for (int attempt = 0; ; attempt++)
+        {
+            try
+            {
+                var result = await operation();
+                return (result, attempt);
+            }
+            catch (DbUpdateConcurrencyException) when (attempt < maxRetires)
+            {
+                //Clear stale stockLevel and movement entities before re-reading to prevent future failures
+                db.ChangeTracker.Clear();
+                Interlocked.Increment(ref _totalOptimisticRetries);
+
+                //Jitter, small random delay, prevents colliding threads from waking up at the same time
+                var delayMs = Random.Shared.Next(2,10) * Math.Min(attempt + 1, 10);
+                await Task.Delay(delayMs);
+            }
+        }
+    }
 
     private static async Task<IResult> ExecuteStockOperationAsync(
         StockOperationRequest request,
