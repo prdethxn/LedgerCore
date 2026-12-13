@@ -3,6 +3,7 @@ using LedgerCoreAPI.Data;
 using LedgerCoreAPI.Endpoints;
 using LedgerCoreAPI.Exceptions;
 using Microsoft.AspNetCore.Diagnostics;
+using LedgerCoreAPI.Strategies;
 
 var builder = WebApplication.CreateBuilder(args);
 
@@ -18,6 +19,22 @@ builder.Services.AddDbContext<AppDbContext>(options =>
 builder.Services.AddHealthChecks()
      .AddDbContextCheck<AppDbContext>(name: "database");
 
+//Select concurrency strategy via configuration
+// Choose concurrency strategy via configuration ("Pessimistic" or "Optimistic")
+var concurrencyMode = builder.Configuration["ConcurrencyStrategy"] ?? "Pessimistic";
+
+if (concurrencyMode.Equals("Optimistic", StringComparison.OrdinalIgnoreCase))
+{
+    builder.Services.AddSingleton<IStockConcurrencyStrategy, OptimisticStockStrategy>();
+}
+else if (concurrencyMode.Equals("Pessimistic", StringComparison.OrdinalIgnoreCase))
+{
+    builder.Services.AddSingleton<IStockConcurrencyStrategy, PessimisticStockStrategy>();
+}
+else
+{
+    throw new InvalidOperationException($"Unknown ConcurrencyStrategy '{concurrencyMode}'. Use 'Pessimistic' or 'Optimistic'.");
+}
 
 var app = builder.Build();
 
