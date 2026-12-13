@@ -37,6 +37,76 @@ public static class StockEndpoints
         }
     }
 
+    //Optimistic version of single-location operations (FindAsync + xmin loop)
+    private static async Task<IResult> ExecuteOptimisticAsync(
+        StockOperationRequest request,
+        AppDbContext db,
+        MovementType type,
+        int delta,
+        int reservedDelta,
+        Func<StockLevel, string?> validate,
+        bool rowExists = false)
+    {
+        if (request.Quantity == 0)
+        {
+            throw new InvalidInputException("Quantity must be greater than zero");
+        }
+
+        var ((movement, stockLevel), retries) = await ExecuteWithOptimisticRetryAsync(db, async () =>
+        {
+            await using var transaction = await db.Database.BeginTransactionAsync();
+
+            //EF core will auotmatically track the xmin concurrency token
+            var currentStock = await db.StockLevels.FindAsync(request.Sku, request.LocationId);
+            if (currentStock == null)
+            {
+                if (!rowExists)
+                {
+                    throw new ResourceNotFoundException($"Stock level for SKU '{request.Sku}' at location {request.LocationId} does not exist.");
+                }
+
+                currentStock = new StockLevel
+                {
+                    Sku = request.Sku,
+                    LocationId = request.LocationId,
+                    OnHand = 0,
+                    Reserved = 0
+                };
+                db.StockLevels.Add(currentStock);
+            }
+            var validationError = validate(currentStock);
+            if (validationError != null)
+            {
+                throw new InsufficientStockException(validationError);
+            }
+
+            currentStock.OnHand += delta;
+            currentStock.Reserved += reservedDelta;
+
+            //Will throw concurrency exception if another transaction modified this row's xmin
+            await db.SaveChangesAsync();
+
+            var newMovement = new Movement
+            {
+                Sku = request.Sku,
+                LocationId = request.LocationId,
+                Delta = delta,
+                ReservedDelta = reservedDelta,
+                Type = type,
+                IdempotencyKey = request.IdempotencyKey,
+                Metadata = request.Metadata
+            };
+            db.Movements.Add(newMovement);
+            await db.SaveChangesAsync();
+
+            await transaction.CommitAsync();
+            return (newMovement, currentStock);
+        });
+
+        return Results.Ok(ToStockResponse(movement.Id, stockLevel, retries));
+    }
+    
+
     private static async Task<IResult> ExecutePessimisticAsync(
         StockOperationRequest request,
         AppDbContext db,
