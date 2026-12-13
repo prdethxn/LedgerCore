@@ -25,9 +25,16 @@ public static class StockEndpoints
         }
         //Start DB transaction to make all operations atomic
         await using var transaction = await db.Database.BeginTransactionAsync();
-
-        var stockLevel = await db.StockLevels.FindAsync(request.Sku, request.LocationId);
-
+        
+        //Use SELECT FOR UPDATE for each thread to aquire a row mutex lock, elimianting race conditions
+        var stockLevel = await db.StockLevels
+            .FromSqlInterpolated($"""
+                SELECT * FROM stock_levels
+                WHERE "Sku" = {request.Sku} AND "LocationId" = {request.LocationId}
+                FOR UPDATE
+                """)
+            .FirstOrDefaultAsync();
+-
         //Receive has to make a new row if it does not exist, other operations should return 404
         if (stockLevel == null)
         {
@@ -181,8 +188,31 @@ public static class StockEndpoints
 
             await using var transaction = await db.Database.BeginTransactionAsync();
 
-            //Verify source location exists and has enough stock
-            var sourceStock = await db.StockLevels.FindAsync(request.Sku, request.FromLocationId);
+            //Verify source location exists and has enough stock & Find/create destination location stock row
+            var firstLocationId = Math.Min(request.FromLocationId, request.ToLocationId);
+            var secondLocationId = Math.Max(request.FromLocationId, request.ToLocationId);
+
+            //Lock both locations in ASC order to prevent deadlocks
+            var firstLocked = await db.StockLevels
+                .FromSqlInterpolated($"""
+                    SELECT * FROM stock_levels
+                    WHERE "Sku" = {request.Sku} AND "LocationId" = {firstLocationId}
+                    FOR UPDATE
+                    """)
+                .FirstOrDefaultAsync();
+            
+            var secondLocked = await db.StockLevels
+                .FromSqlInterpolated($"""
+                    SELECT * FROM stock_levels
+                    WHERE "Sku" = {request.Sku} AND "LocationId" = {secondLocationId}
+                    FOR UPDATE
+                    """)
+                .FirstOrDefaultAsync();
+            
+            var sourceStock = request.FromLocationId == firstLocationId ? firstLocked : secondLocked;
+            var destStock = request.ToLocationId == firstLocationId ? firstLocked : secondLocked;
+
+
 
             if (sourceStock == null)
             {
@@ -195,8 +225,7 @@ public static class StockEndpoints
                 throw new InsufficientStockException($"Insufficient available stock at source location {request.FromLocationId}. Available: {sourceAvailable}, Requested: {request.Quantity}.");
             }
 
-            //Find/create destination location stock row
-            var destStock = await db.StockLevels.FindAsync(request.Sku, request.ToLocationId);
+            
             if (destStock == null)
             {
 
