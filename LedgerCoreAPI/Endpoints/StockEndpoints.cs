@@ -9,6 +9,17 @@ namespace LedgerCoreAPI.Endpoints;
 
 public static class StockEndpoints
 {
+    //wrapper 
+    private static Task<IResult> ExecuteStockOperationAsync(
+        StockOperationRequest request,
+        AppDbContext db,
+        MovementType type,
+        int delta,
+        int reservedDelta,
+        Func<StockLevel, string?> validate,
+        bool rowExists = false) =>
+        ExecuteOptimisticAsync(request, db, type, delta, reservedDelta, validate, rowExists);
+
     //counter to measure how many reties occur under load
     private static long _totalOptimisticRetries = 0;
     //Retries an atomic DB operation with backoff and jitter (optimistic concurrency)
@@ -37,6 +48,96 @@ public static class StockEndpoints
         }
     }
 
+    //optimistic version of transfer (findAsync + xmin loop)
+    private static async Task<IResult> TransferOptimisticAsync(TransferStockRequest request, AppDbContext db)
+    {
+        if (request.Quantity <= 0)
+        {
+            throw new InvalidInputException("Quantity must be greather than 0.");
+        }
+
+        if (request.FromLocationId == request.ToLocationId)
+        {
+            throw new InvalidInputException("Source and destination cannot be the same.");
+        }
+
+        var ((transferId, outboundMovement, inboundMovement, sourceStock, destStock), retries) =
+            await ExecuteWithOptimisticRetryAsync(db, async () =>
+            {
+                await using var transaction = await db.Database.BeginTransactionAsync();
+
+                var source = await db.StockLevels.FindAsync(request.Sku, request.FromLocationId);
+                if (source == null)
+                {
+                    throw new ResourceNotFoundException($"Source stock for SKU '{request.Sku}' at location {request.FromLocationId} does not exist.");
+                }
+
+                var sourceAvailable = source.OnHand - source.Reserved;
+                if (sourceAvailable < request.Quantity)
+                {
+                    throw new InsufficientStockException($"Insufficient available stock at source location {request.FromLocationId}. Available: {sourceAvailable}, Requested: {request.Quantity}.");
+                }
+
+                var dest = await db.StockLevels.FindAsync(request.Sku, request.ToLocationId);
+                if (dest == null)
+                {  
+                    dest = new StockLevel
+                    {
+                        Sku = request.Sku,
+                        LocationId = request.ToLocationId,
+                        OnHand = 0,
+                        Reserved = 0
+                    };
+                   db.StockLevels.Add(dest);
+                }
+
+                source.OnHand -= request.Quantity;
+                dest.OnHand += request.Quantity;
+                await db.SaveChangesAsync();  
+
+                var id = Guid.NewGuid();
+                var outbound = new Movement
+                {
+                    Sku = request.Sku,
+                    LocationId = request.FromLocationId,
+                    Delta = -request.Quantity,
+                    ReservedDelta = 0,
+                    Type = MovementType.TRANSFER,
+                    TransferId = id,
+                    IdempotencyKey = request.IdempotencyKey,
+                    Metadata = request.Metadata
+                };
+
+                var inbound = new Movement
+                {
+                    Sku = request.Sku,
+                    LocationId = request.ToLocationId,
+                    Delta = request.Quantity,
+                    ReservedDelta = 0,
+                    Type = MovementType.TRANSFER,
+                    TransferId = id,
+                    IdempotencyKey = request.IdempotencyKey,
+                    Metadata = request.Metadata
+                };
+
+                db.Movements.AddRange(outbound, inbound);
+                await db.SaveChangesAsync();
+                await transaction.CommitAsync();
+
+                return (id, outbound, inbound, source, dest);
+            });
+
+        return Results.Ok(new
+        {
+            transferId,
+            sku = request.Sku,
+            quantity = request.Quantity,
+            retries,
+            from = ToStockResponse(outboundMovement.Id, sourceStock),
+            to = ToStockResponse(inboundMovement.Id, destStock)
+        });
+    }
+
     //Optimistic version of single-location operations (FindAsync + xmin loop)
     private static async Task<IResult> ExecuteOptimisticAsync(
         StockOperationRequest request,
@@ -47,7 +148,7 @@ public static class StockEndpoints
         Func<StockLevel, string?> validate,
         bool rowExists = false)
     {
-        if (request.Quantity == 0)
+        if (request.Quantity <= 0)
         {
             throw new InvalidInputException("Quantity must be greater than zero");
         }
@@ -274,14 +375,15 @@ public static class StockEndpoints
 
 
     //Allow all endpoints to return same JSON format
-    private static object ToStockResponse(long movementId, StockLevel stockLevel) => new
+    private static object ToStockResponse(long movementId, StockLevel stockLevel, int retries = 0) => new
     {
         MovementId = movementId,
         stockLevel.Sku,
         stockLevel.LocationId,
         stockLevel.OnHand,
         stockLevel.Reserved,
-        Available = stockLevel.OnHand - stockLevel.Reserved
+        Available = stockLevel.OnHand - stockLevel.Reserved,
+        Retries = retries
     };
 
 
@@ -368,89 +470,12 @@ public static class StockEndpoints
         });
 
         //Transfer moves available stock for a single SKU between two locations (atomic transaction)
-        app.MapPost("/api/stock/transfer", async (TransferStockRequest request, AppDbContext db) =>
-        {
-            
-        }
+        app.MapPost("/api/stock/transfer", (TransferStockRequest request, AppDbContext db) => TransferOptimisticAsync(request, db));
 
-            //Apply balance changes across locations
-            sourceStock.OnHand -= request.Quantity;
-            destStock.OnHand += request.Quantity;
-            await db.SaveChangesAsync();
-            //write double-entry movement rows linked by a dshared id
-            var transferId = Guid.NewGuid();
-
-            var outboundMovement = new Movement
-            {
-                Sku = request.Sku,
-                LocationId = request.FromLocationId,
-                Delta = -request.Quantity,
-                ReservedDelta = 0,
-                Type = MovementType.TRANSFER,
-                TransferId = transferId,
-                IdempotencyKey = request.IdempotencyKey,
-                Metadata = request.Metadata
-            };
-
-            var inboundMovement = new Movement
-            {
-                Sku = request.Sku,
-                LocationId = request.ToLocationId,
-                Delta = request.Quantity,
-                ReservedDelta = 0,
-                Type = MovementType.TRANSFER,
-                TransferId = transferId,
-                IdempotencyKey = request.IdempotencyKey,
-                Metadata = request.Metadata
-            };
-
-            db.Movements.AddRange(outboundMovement, inboundMovement);
-            await db.SaveChangesAsync();
-            await transaction.CommitAsync();
-
-            return Results.Ok(new
-            {
-                transferId,
-                sku = request.Sku,
-                quantity = request.Quantity,
-                from = ToStockResponse(outboundMovement.Id, sourceStock),
-                to = ToStockResponse(inboundMovement.Id, destStock)
-            });
-
-        });
-
-        //Get stock across all locations for a single SKU
-        app.MapGet("/api/stock/{sku}", async (string sku, AppDbContext db) =>
-        {
-            var levels = await db.StockLevels
-                .AsNoTracking()
-                .Where(s => s.Sku == sku)
-                .OrderBy(s => s.LocationId)
-                .Select(s => new
-                {
-                    locationId = s.LocationId,
-                    onHand = s.OnHand,
-                    reserved = s.Reserved,
-                    available = s.OnHand - s.Reserved
-                })
-                .ToListAsync();
-
-            if (levels.Count == 0)
-            {
-                throw new ResourceNotFoundException($"No stock records found for SKU '{sku}'.");
-            }
-
-            return Results.Ok(new
-            {
-                sku,
-                totalOnHand = levels.Sum(l => l.onHand),
-                totalReserved = levels.Sum(l => l.reserved),
-                totalAvailable = levels.Sum(l => l.available),
-                locations = levels
-            });
-
-        });
-
+        //endpoint to read number of retires
+        app.MapGet("/api/debug/retries", () => Results.Ok(new { totalRetries = Interlocked.Read(ref _totalOptimisticRetries) }));
+ 
+    
         //Using keyset pagination for effeicency, filter movement history bgy SKY and date range.
         app.MapGet("/api/movements", async (
             string sku,
