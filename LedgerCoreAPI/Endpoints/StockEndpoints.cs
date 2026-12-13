@@ -4,98 +4,18 @@ using LedgerCoreAPI.Models;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Query.SqlExpressions;
 using System.Text.Json;
+using LedgerCoreAPI.Strategies;
 using LedgerCoreAPI.Exceptions;
 namespace LedgerCoreAPI.Endpoints;
 
 public static class StockEndpoints
 {
-
-    private static async Task<IResult> ExecuteStockOperationAsync(
-        StockOperationRequest request,
-        AppDbContext db,
-        MovementType type,
-        int delta,
-        int reservedDelta,
-        Func<StockLevel, string?> validate,
-        bool rowExists = false)
-    {
-        if (request.Quantity <= 0)
-        {
-            throw new InvalidInputException("Quantity must be greater than zero.");
-        }
-        //Start DB transaction to make all operations atomic
-        await using var transaction = await db.Database.BeginTransactionAsync();
-        
-        //Use SELECT FOR UPDATE for each thread to aquire a row mutex lock, elimianting race conditions
-        var stockLevel = await db.StockLevels
-            .FromSqlInterpolated($"""
-                SELECT *, xmin FROM stock_levels
-                WHERE "Sku" = {request.Sku} AND "LocationId" = {request.LocationId}
-                FOR UPDATE
-                """)
-            .FirstOrDefaultAsync();
-
-        //Receive has to make a new row if it does not exist, other operations should return 404
-        if (stockLevel == null)
-        {
-            if (!rowExists)
-            {
-                throw new ResourceNotFoundException($"Stock level for SKU '{request.Sku}' at location {request.LocationId} does not exist.");
-            }
-            stockLevel = new StockLevel
-            {
-                Sku = request.Sku,
-                LocationId = request.LocationId,
-                OnHand = 0,
-                Reserved = 0
-            };
-            db.StockLevels.Add(stockLevel);
-        }
-
-        var validationError = validate(stockLevel);
-        if (validationError != null)
-        {
-            throw new InsufficientStockException(validationError);
-        }
-
-        stockLevel.OnHand += delta;
-        stockLevel.Reserved += reservedDelta;
-        await db.SaveChangesAsync();
-
-        var movement = new Movement
-        {
-            Sku = request.Sku,
-            LocationId = request.LocationId,
-            Delta = delta,
-            ReservedDelta = reservedDelta,
-            Type = type,
-            IdempotencyKey = request.IdempotencyKey,
-            Metadata = request.Metadata
-        };
-        db.Movements.Add(movement);
-        await db.SaveChangesAsync();
-
-        await transaction.CommitAsync();
-        return Results.Ok(ToStockResponse(movement.Id, stockLevel));
-    }
-
-    //Allow all endpoints to return same JSON format
-    private static object ToStockResponse(long movementId, StockLevel stockLevel) => new
-    {
-        MovementId = movementId,
-        stockLevel.Sku,
-        stockLevel.LocationId,
-        stockLevel.OnHand,
-        stockLevel.Reserved,
-        Available = stockLevel.OnHand - stockLevel.Reserved
-    };
-
-
+    
     public static void MapStockEndpoints(this WebApplication app)
     {
-        app.MapPost("/api/stock/receive", async (ReceiveStockRequest request, AppDbContext db) =>
+        app.MapPost("/api/stock/receive", async (ReceiveStockRequest request, AppDbContext db, IStockConcurrencyStrategy strategy) =>
         {
-            return await ExecuteStockOperationAsync(
+            return await  strategy.ExecuteOperationAsync(
                 new StockOperationRequest(request.Sku, request.LocationId, request.Quantity, request.IdempotencyKey, request.Metadata),
                 db,
                 MovementType.RECEIVE,
@@ -106,9 +26,9 @@ public static class StockEndpoints
         });
 
 
-        app.MapPost("/api/stock/reserve", async (StockOperationRequest request, AppDbContext db) =>
+        app.MapPost("/api/stock/reserve", async (StockOperationRequest request, AppDbContext db, IStockConcurrencyStrategy strategy) =>
         {
-            return await ExecuteStockOperationAsync(
+            return await  strategy.ExecuteOperationAsync(
                 request,
                 db,
                 MovementType.RESERVE,
@@ -119,9 +39,9 @@ public static class StockEndpoints
             );
         });
 
-        app.MapPost("/api/stock/release", async (StockOperationRequest request, AppDbContext db) =>
+        app.MapPost("/api/stock/release", async (StockOperationRequest request, AppDbContext db, IStockConcurrencyStrategy strategy) =>
         {
-            return await ExecuteStockOperationAsync(
+            return await  strategy.ExecuteOperationAsync(
                 request,
                 db,
                 MovementType.RELEASE,
@@ -131,9 +51,9 @@ public static class StockEndpoints
             );
         });
 
-        app.MapPost("/api/stock/ship", async (StockOperationRequest request, AppDbContext db) =>
+        app.MapPost("/api/stock/ship", async (StockOperationRequest request, AppDbContext db, IStockConcurrencyStrategy strategy) =>
         {
-            return await ExecuteStockOperationAsync(
+            return await  strategy.ExecuteOperationAsync(
                 request,
                 db,
                 MovementType.SHIP,
@@ -143,7 +63,7 @@ public static class StockEndpoints
         });
 
         //Adjust applies signed correct (+n/-n) with a mandatory reason
-        app.MapPost("/api/stock/adjust", async (AdjustStockRequest request, AppDbContext db) =>
+        app.MapPost("/api/stock/adjust", async (AdjustStockRequest request, AppDbContext db, IStockConcurrencyStrategy strategy) =>
         {
             if (request.Delta == 0)
             {
@@ -158,7 +78,7 @@ public static class StockEndpoints
             //Serialise as valid JSON, as Movement.Metadata is mapped to Postgres jsonb
             var metadataJson = JsonSerializer.Serialize(new { reason = request.Reason.Trim() });
 
-            return await ExecuteStockOperationAsync(
+            return await  strategy.ExecuteOperationAsync(
                 new StockOperationRequest(
                     request.Sku,
                     request.LocationId,
@@ -174,118 +94,18 @@ public static class StockEndpoints
         });
 
         //Transfer moves available stock for a single SKU between two locations (atomic transaction)
-        app.MapPost("/api/stock/transfer", async (TransferStockRequest request, AppDbContext db) =>
+        app.MapPost("/api/stock/transfer", (TransferStockRequest request, AppDbContext db, IStockConcurrencyStrategy strategy) => strategy.TransferAsync(request, db));
+
+
+        //endpoint to read number of retires
+        app.MapGet("/api/debug/retries", (IStockConcurrencyStrategy strategy) => Results.Ok(new
         {
-            if (request.Quantity <= 0)
-            {
-                throw new InvalidInputException("Quantity must be greater than zero.");
-            }
+            activeStrategy = strategy.StrategyName,
+            totalRetries = Interlocked.Read(ref OptimisticStockStrategy.TotalRetries)
+        }));
 
-            if (request.FromLocationId == request.ToLocationId)
-            {
-                throw new InvalidInputException("Source and destination cannot be the same.");
-            }
-
-            await using var transaction = await db.Database.BeginTransactionAsync();
-
-            //Verify source location exists and has enough stock & Find/create destination location stock row
-            var firstLocationId = Math.Min(request.FromLocationId, request.ToLocationId);
-            var secondLocationId = Math.Max(request.FromLocationId, request.ToLocationId);
-
-            //Lock both locations in ASC order to prevent deadlocks
-            var firstLocked = await db.StockLevels
-                .FromSqlInterpolated($"""
-                    SELECT *, xmin FROM stock_levels
-                    WHERE "Sku" = {request.Sku} AND "LocationId" = {firstLocationId}
-                    FOR UPDATE
-                    """)
-                .FirstOrDefaultAsync();
-            
-            var secondLocked = await db.StockLevels
-                .FromSqlInterpolated($"""
-                    SELECT *, xmin FROM stock_levels
-                    WHERE "Sku" = {request.Sku} AND "LocationId" = {secondLocationId}
-                    FOR UPDATE
-                    """)
-                .FirstOrDefaultAsync();
-            
-            var sourceStock = request.FromLocationId == firstLocationId ? firstLocked : secondLocked;
-            var destStock = request.ToLocationId == firstLocationId ? firstLocked : secondLocked;
-
-
-
-            if (sourceStock == null)
-            {
-                throw new ResourceNotFoundException($"Source stock for SKU '{request.Sku}' at location {request.FromLocationId} does not exist.");
-            }
-
-            var sourceAvailable = sourceStock.OnHand - sourceStock.Reserved;
-            if (sourceAvailable < request.Quantity)
-            {
-                throw new InsufficientStockException($"Insufficient available stock at source location {request.FromLocationId}. Available: {sourceAvailable}, Requested: {request.Quantity}.");
-            }
-
-            
-            if (destStock == null)
-            {
-
-                destStock = new StockLevel
-                {
-                    Sku = request.Sku,
-                    LocationId = request.ToLocationId,
-                    OnHand = 0,
-                    Reserved = 0
-                };
-                db.StockLevels.Add(destStock);
-            }
-
-            //Apply balance changes across locations
-            sourceStock.OnHand -= request.Quantity;
-            destStock.OnHand += request.Quantity;
-            await db.SaveChangesAsync();
-            //write double-entry movement rows linked by a dshared id
-            var transferId = Guid.NewGuid();
-
-            var outboundMovement = new Movement
-            {
-                Sku = request.Sku,
-                LocationId = request.FromLocationId,
-                Delta = -request.Quantity,
-                ReservedDelta = 0,
-                Type = MovementType.TRANSFER,
-                TransferId = transferId,
-                IdempotencyKey = request.IdempotencyKey,
-                Metadata = request.Metadata
-            };
-
-            var inboundMovement = new Movement
-            {
-                Sku = request.Sku,
-                LocationId = request.ToLocationId,
-                Delta = request.Quantity,
-                ReservedDelta = 0,
-                Type = MovementType.TRANSFER,
-                TransferId = transferId,
-                IdempotencyKey = request.IdempotencyKey,
-                Metadata = request.Metadata
-            };
-
-            db.Movements.AddRange(outboundMovement, inboundMovement);
-            await db.SaveChangesAsync();
-            await transaction.CommitAsync();
-
-            return Results.Ok(new
-            {
-                transferId,
-                sku = request.Sku,
-                quantity = request.Quantity,
-                from = ToStockResponse(outboundMovement.Id, sourceStock),
-                to = ToStockResponse(inboundMovement.Id, destStock)
-            });
-
-        });
-
-        //Get stock across all locations for a single SKU
+ 
+         // Get stock across all locations for a single SKU
         app.MapGet("/api/stock/{sku}", async (string sku, AppDbContext db) =>
         {
             var levels = await db.StockLevels
@@ -314,9 +134,9 @@ public static class StockEndpoints
                 totalAvailable = levels.Sum(l => l.available),
                 locations = levels
             });
-
         });
 
+    
         //Using keyset pagination for effeicency, filter movement history bgy SKY and date range.
         app.MapGet("/api/movements", async (
             string sku,
