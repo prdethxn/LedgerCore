@@ -29,12 +29,12 @@ public static class StockEndpoints
         //Use SELECT FOR UPDATE for each thread to aquire a row mutex lock, elimianting race conditions
         var stockLevel = await db.StockLevels
             .FromSqlInterpolated($"""
-                SELECT * FROM stock_levels
+                SELECT *, xmin FROM stock_levels
                 WHERE "Sku" = {request.Sku} AND "LocationId" = {request.LocationId}
                 FOR UPDATE
                 """)
             .FirstOrDefaultAsync();
--
+
         //Receive has to make a new row if it does not exist, other operations should return 404
         if (stockLevel == null)
         {
@@ -195,7 +195,7 @@ public static class StockEndpoints
             //Lock both locations in ASC order to prevent deadlocks
             var firstLocked = await db.StockLevels
                 .FromSqlInterpolated($"""
-                    SELECT * FROM stock_levels
+                    SELECT *, xmin FROM stock_levels
                     WHERE "Sku" = {request.Sku} AND "LocationId" = {firstLocationId}
                     FOR UPDATE
                     """)
@@ -203,7 +203,7 @@ public static class StockEndpoints
             
             var secondLocked = await db.StockLevels
                 .FromSqlInterpolated($"""
-                    SELECT * FROM stock_levels
+                    SELECT *, xmin FROM stock_levels
                     WHERE "Sku" = {request.Sku} AND "LocationId" = {secondLocationId}
                     FOR UPDATE
                     """)
