@@ -20,7 +20,7 @@ builder.Services.AddHealthChecks()
      .AddDbContextCheck<AppDbContext>(name: "database");
 
 //Select concurrency strategy via configuration
-// Choose concurrency strategy via configuration ("Pessimistic" or "Optimistic")
+// Choose concurrency strategy via configuration ("Pessimistic" or "Optimistic"). We bind the strategy to the interface.
 var concurrencyMode = builder.Configuration["ConcurrencyStrategy"] ?? "Pessimistic";
 
 if (concurrencyMode.Equals("Optimistic", StringComparison.OrdinalIgnoreCase))

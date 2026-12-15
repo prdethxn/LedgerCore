@@ -3,6 +3,7 @@ using LedgerCoreAPI.DTOs;
 using LedgerCoreAPI.Exceptions;
 using LedgerCoreAPI.Models;
 using Microsoft.EntityFrameworkCore;
+using LedgerCoreAPI.Idempotency;
 
 namespace LedgerCoreAPI.Strategies;
 
@@ -13,6 +14,7 @@ public class PessimisticStockStrategy : IStockConcurrencyStrategy
     public async Task<IResult> ExecuteOperationAsync(
         StockOperationRequest request,
         AppDbContext db,
+        IdempotencyContext idempotency,
         MovementType type,
         int delta,
         int reservedDelta,
@@ -62,17 +64,20 @@ public class PessimisticStockStrategy : IStockConcurrencyStrategy
             Delta = delta,
             ReservedDelta = reservedDelta,
             Type = type,
-            IdempotencyKey = request.IdempotencyKey,
+            IdempotencyKey = idempotency.Key,
             Metadata = request.Metadata
         };
         db.Movements.Add(movement);
         await db.SaveChangesAsync();
 
-        await transaction.CommitAsync();
-        return Results.Ok(ToStockResponse(movement.Id, stockLevel));
+        return await IdempotencyHelper.CommitWithIdempotencyAsync(
+            db,
+            transaction,
+            idempotency,
+            ToResponse(movement.Id, stockLevel));
     }
 
-    public async Task<IResult> TransferAsync(TransferStockRequest request, AppDbContext db)
+    public async Task<IResult> TransferAsync(TransferStockRequest request, AppDbContext db, IdempotencyContext idempotency)
     {
         if (request.Quantity <= 0)
             throw new InvalidInputException("Quantity must be greater than zero.");
@@ -136,7 +141,7 @@ public class PessimisticStockStrategy : IStockConcurrencyStrategy
             ReservedDelta = 0,
             Type = MovementType.TRANSFER,
             TransferId = transferId,
-            IdempotencyKey = request.IdempotencyKey,
+            IdempotencyKey = idempotency.Key,
             Metadata = request.Metadata
         };
 
@@ -148,25 +153,30 @@ public class PessimisticStockStrategy : IStockConcurrencyStrategy
             ReservedDelta = 0,
             Type = MovementType.TRANSFER,
             TransferId = transferId,
-            IdempotencyKey = request.IdempotencyKey,
+            IdempotencyKey = idempotency.Key,
             Metadata = request.Metadata
         };
 
         db.Movements.AddRange(outboundMovement, inboundMovement);
         await db.SaveChangesAsync();
-        await transaction.CommitAsync();
-
-        return Results.Ok(new
+        
+        var responsePayload = new
         {
             transferId,
             sku = request.Sku,
             quantity = request.Quantity,
-            from = ToStockResponse(outboundMovement.Id, sourceStock),
-            to = ToStockResponse(inboundMovement.Id, destStock)
-        });
+            from = ToResponse(outboundMovement.Id, sourceStock),
+            to = ToResponse(inboundMovement.Id, destStock)
+        };
+
+        return await IdempotencyHelper.CommitWithIdempotencyAsync(
+            db,
+            transaction,
+            idempotency,
+            responsePayload);
     }
 
-    internal static object ToStockResponse(long movementId, StockLevel stockLevel, int retries = 0) => new
+    internal static object ToResponse(long movementId, StockLevel stockLevel, int retries = 0) => new
     {
         MovementId = movementId,
         stockLevel.Sku,

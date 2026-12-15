@@ -6,6 +6,7 @@ using Microsoft.EntityFrameworkCore.Query.SqlExpressions;
 using System.Text.Json;
 using LedgerCoreAPI.Strategies;
 using LedgerCoreAPI.Exceptions;
+using LedgerCoreAPI.Idempotency;
 namespace LedgerCoreAPI.Endpoints;
 
 public static class StockEndpoints
@@ -13,11 +14,15 @@ public static class StockEndpoints
     
     public static void MapStockEndpoints(this WebApplication app)
     {
-        app.MapPost("/api/stock/receive", async (ReceiveStockRequest request, AppDbContext db, IStockConcurrencyStrategy strategy) =>
+        app.MapPost("/api/stock/receive", async (ReceiveStockRequest request, HttpRequest httpRequest, AppDbContext db, IStockConcurrencyStrategy strategy) =>
         {
+            var (idempotency, cached) = await IdempotencyHelper.BeginAsync(httpRequest, request, db);
+            if (cached != null) return cached;
+
             return await  strategy.ExecuteOperationAsync(
                 new StockOperationRequest(request.Sku, request.LocationId, request.Quantity, request.IdempotencyKey, request.Metadata),
                 db,
+                idempotency,
                 MovementType.RECEIVE,
                 delta: request.Quantity,
                 reservedDelta: 0,
@@ -26,11 +31,15 @@ public static class StockEndpoints
         });
 
 
-        app.MapPost("/api/stock/reserve", async (StockOperationRequest request, AppDbContext db, IStockConcurrencyStrategy strategy) =>
+        app.MapPost("/api/stock/reserve", async (StockOperationRequest request, HttpRequest httpRequest, AppDbContext db, IStockConcurrencyStrategy strategy) =>
         {
+            var (idempotency, cached) = await IdempotencyHelper.BeginAsync(httpRequest, request, db);
+            if (cached != null) return cached;
+ 
             return await  strategy.ExecuteOperationAsync(
                 request,
                 db,
+                idempotency,
                 MovementType.RESERVE,
                 delta: 0,
                 reservedDelta: request.Quantity,
@@ -39,11 +48,15 @@ public static class StockEndpoints
             );
         });
 
-        app.MapPost("/api/stock/release", async (StockOperationRequest request, AppDbContext db, IStockConcurrencyStrategy strategy) =>
+        app.MapPost("/api/stock/release", async (StockOperationRequest request, HttpRequest httpRequest, AppDbContext db, IStockConcurrencyStrategy strategy) =>
         {
+            var (idempotency, cached) = await IdempotencyHelper.BeginAsync(httpRequest, request, db);
+            if (cached != null) return cached;
+
             return await  strategy.ExecuteOperationAsync(
                 request,
                 db,
+                idempotency,
                 MovementType.RELEASE,
                 delta: 0,
                 reservedDelta: -request.Quantity,
@@ -51,11 +64,15 @@ public static class StockEndpoints
             );
         });
 
-        app.MapPost("/api/stock/ship", async (StockOperationRequest request, AppDbContext db, IStockConcurrencyStrategy strategy) =>
+        app.MapPost("/api/stock/ship", async (StockOperationRequest request, HttpRequest httpRequest, AppDbContext db, IStockConcurrencyStrategy strategy) =>
         {
+            var (idempotency, cached) = await IdempotencyHelper.BeginAsync(httpRequest, request, db);
+            if (cached != null) return cached;
+
             return await  strategy.ExecuteOperationAsync(
                 request,
                 db,
+                idempotency,
                 MovementType.SHIP,
                 delta: -request.Quantity,
                 reservedDelta: -request.Quantity,
@@ -63,8 +80,11 @@ public static class StockEndpoints
         });
 
         //Adjust applies signed correct (+n/-n) with a mandatory reason
-        app.MapPost("/api/stock/adjust", async (AdjustStockRequest request, AppDbContext db, IStockConcurrencyStrategy strategy) =>
+        app.MapPost("/api/stock/adjust", async (AdjustStockRequest request,HttpRequest httpRequest, AppDbContext db, IStockConcurrencyStrategy strategy) =>
         {
+            var (idempotency, cached) = await IdempotencyHelper.BeginAsync(httpRequest, request, db);
+            if (cached != null) return cached;
+
             if (request.Delta == 0)
             {
                 throw new InvalidInputException("Delta cannot be zero.");
@@ -87,6 +107,7 @@ public static class StockEndpoints
                     metadataJson
                 ),
                 db,
+                idempotency,
                 MovementType.ADJUST,
                 delta: request.Delta,
                 reservedDelta: 0,
@@ -94,7 +115,12 @@ public static class StockEndpoints
         });
 
         //Transfer moves available stock for a single SKU between two locations (atomic transaction)
-        app.MapPost("/api/stock/transfer", (TransferStockRequest request, AppDbContext db, IStockConcurrencyStrategy strategy) => strategy.TransferAsync(request, db));
+        app.MapPost("/api/stock/transfer", async (TransferStockRequest request, HttpRequest httpRequest, AppDbContext db, IStockConcurrencyStrategy strategy) => {
+            var (idempotency, cached) = await IdempotencyHelper.BeginAsync(httpRequest, request, db);
+            if (cached != null) return cached;
+
+            return await strategy.TransferAsync(request, db, idempotency);
+        });
 
 
         //endpoint to read number of retires
