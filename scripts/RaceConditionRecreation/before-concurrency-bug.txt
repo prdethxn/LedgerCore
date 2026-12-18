@@ -1,0 +1,7 @@
+Seeded RACE-SKU-1797150559 with 10 units -> HTTP 200
+
+--- Results (200 concurrent requests for 1 unit each) ---
+200 OK (Succeeded):       10  (Expected max: 10)
+409 Conflict:             0
+500 Concurrency Crashes:  190
+Final DB State:           {"sku": "RACE-SKU-1797150559", "totalOnHand": 10, "totalReserved": 10, "totalAvailable": 0, "locations": [{"locationId": 1, "onHand": 10, "reserved": 10, "available": 0}]}
