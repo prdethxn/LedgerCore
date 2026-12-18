@@ -83,3 +83,4 @@ app.MapHealthChecks("/health");
 app.MapStockEndpoints();
 
 app.Run();
+public partial class Program {} //let web app factory in testing access the API.
