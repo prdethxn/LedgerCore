@@ -1,11 +1,11 @@
 # LedgerCore
-[![CI](https://github.com)](https://github.com)
-![.NET 10](https://shields.io)
-![PostgreSQL 18](https://shields.io)
-![Testcontainers](https://shields.io)
-![Hot-SKU Throughput](https://shields.io)
-![Index Speedup](https://shields.io)
-[![License: MIT](https://shields.io)](LICENSE)
+[![CI](https://github.com/prdethxn/LedgerCore/actions/workflows/ci.yml/badge.svg)](https://github.com/prdethxn/LedgerCore/actions/workflows/ci.yml)
+![.NET 10](https://img.shields.io/badge/.NET-10-512BD4?logo=dotnet)
+![PostgreSQL 18](https://img.shields.io/badge/PostgreSQL-18-4169E1?logo=postgresql&logoColor=white)
+![Testcontainers](https://img.shields.io/badge/Testcontainers-enabled-brightgreen)
+![Hot-SKU Throughput](https://img.shields.io/badge/Hot--SKU_throughput-555_req%2Fs-blue)
+![Index Speedup](https://img.shields.io/badge/Index_speedup-155x-blue)
+[![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
 
 A high-concurrency inventory and ledger API built using **.NET 10 Minimal APIs**, **Entity Framework Core**, and **PostgreSQL 18**. 
 
@@ -18,7 +18,7 @@ Clone the repository and run a single command to start PostgreSQL, execute the T
 **Requirements:** Docker, .NET 10 SDK, and k6.
 
 ```bash
-git clone https://github.com
+git clone https://github.com/prdethxn/LedgerCore.git
 cd LedgerCore
 ./reproduce.sh
 ```
