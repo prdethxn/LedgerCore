@@ -6,7 +6,7 @@ import urllib.request
 from concurrent.futures import ThreadPoolExecutor
 from collections import Counter
 
-"""200 simulatenous requests will ask to reserve stock for a SKU which has limited supply.
+"""200 simultaneous requests will ask to reserve stock for a SKU which has limited supply.
 used for race condition detection during early development"""
 
 BASE_URL = "http://localhost:5140/api/stock"
@@ -44,7 +44,7 @@ def attempt_reserver(_: int) -> int:
     return status 
 
 if __name__ == "__main__":
-    #Seed SKU with exact inital stock
+    #Seed SKU with exact initial stock
     status, body = post_json(
         "/receive",
         {"sku": SKU, "locationId": LOCATION_ID, "quantity": INITIAL_STOCK},

@@ -159,7 +159,7 @@ public class PessimisticStockStrategy : IStockConcurrencyStrategy
 
         db.Movements.AddRange(outboundMovement, inboundMovement);
         await db.SaveChangesAsync();
-        
+
         var responsePayload = new
         {
             transferId,

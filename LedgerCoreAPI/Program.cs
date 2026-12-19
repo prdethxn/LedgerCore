@@ -51,13 +51,13 @@ app.UseExceptionHandler(errorApp =>
             ResourceNotFoundException ex => (StatusCodes.Status404NotFound, ex.Message),
             InsufficientStockException ex => (StatusCodes.Status409Conflict, ex.Message),
             BadHttpRequestException ex => (StatusCodes.Status422UnprocessableEntity, ex.Message),
-            _ => (StatusCodes.Status500InternalServerError, "Unexepected error occured.")
+            _ => (StatusCodes.Status500InternalServerError, "Unexpected error occurred.")
         };
         context.Response.StatusCode = statusCode;
         context.Response.ContentType = "application/json";
-        await context.Response.WriteAsJsonAsync(new {error = errorMessage});
+        await context.Response.WriteAsJsonAsync(new { error = errorMessage });
     });
-    
+
 });
 
 
@@ -83,4 +83,4 @@ app.MapHealthChecks("/health");
 app.MapStockEndpoints();
 
 app.Run();
-public partial class Program {} //let web app factory in testing access the API.
+public partial class Program { } //let web app factory in testing access the API.

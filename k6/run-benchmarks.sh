@@ -1,5 +1,5 @@
 # 1. Runs 10 second warmup
-# 2. For each concurreny strategy (optimistic, pessimistic), boots the API in release mode for each of the k6 scenario files.
+# 2. For each concurrency strategy (optimistic, pessimistic), boots the API in release mode for each of the k6 scenario files.
 # 3. Calls summarise python file to compute median across 3 runs. Used to benchmark for README
 #!/usr/bin/env bash
 #!/usr/bin/env bash

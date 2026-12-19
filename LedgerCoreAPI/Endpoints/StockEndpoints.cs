@@ -11,7 +11,7 @@ namespace LedgerCoreAPI.Endpoints;
 
 public static class StockEndpoints
 {
-    
+
     public static void MapStockEndpoints(this WebApplication app)
     {
         app.MapPost("/api/stock/receive", async (ReceiveStockRequest request, HttpRequest httpRequest, AppDbContext db, IStockConcurrencyStrategy strategy) =>
@@ -19,7 +19,7 @@ public static class StockEndpoints
             var (idempotency, cached) = await IdempotencyHelper.BeginAsync(httpRequest, request, db);
             if (cached != null) return cached;
 
-            return await  strategy.ExecuteOperationAsync(
+            return await strategy.ExecuteOperationAsync(
                 new StockOperationRequest(request.Sku, request.LocationId, request.Quantity, request.IdempotencyKey, request.Metadata),
                 db,
                 idempotency,
@@ -35,8 +35,8 @@ public static class StockEndpoints
         {
             var (idempotency, cached) = await IdempotencyHelper.BeginAsync(httpRequest, request, db);
             if (cached != null) return cached;
- 
-            return await  strategy.ExecuteOperationAsync(
+
+            return await strategy.ExecuteOperationAsync(
                 request,
                 db,
                 idempotency,
@@ -53,7 +53,7 @@ public static class StockEndpoints
             var (idempotency, cached) = await IdempotencyHelper.BeginAsync(httpRequest, request, db);
             if (cached != null) return cached;
 
-            return await  strategy.ExecuteOperationAsync(
+            return await strategy.ExecuteOperationAsync(
                 request,
                 db,
                 idempotency,
@@ -69,7 +69,7 @@ public static class StockEndpoints
             var (idempotency, cached) = await IdempotencyHelper.BeginAsync(httpRequest, request, db);
             if (cached != null) return cached;
 
-            return await  strategy.ExecuteOperationAsync(
+            return await strategy.ExecuteOperationAsync(
                 request,
                 db,
                 idempotency,
@@ -80,7 +80,7 @@ public static class StockEndpoints
         });
 
         //Adjust applies signed correct (+n/-n) with a mandatory reason
-        app.MapPost("/api/stock/adjust", async (AdjustStockRequest request,HttpRequest httpRequest, AppDbContext db, IStockConcurrencyStrategy strategy) =>
+        app.MapPost("/api/stock/adjust", async (AdjustStockRequest request, HttpRequest httpRequest, AppDbContext db, IStockConcurrencyStrategy strategy) =>
         {
             var (idempotency, cached) = await IdempotencyHelper.BeginAsync(httpRequest, request, db);
             if (cached != null) return cached;
@@ -98,7 +98,7 @@ public static class StockEndpoints
             //Serialise as valid JSON, as Movement.Metadata is mapped to Postgres jsonb
             var metadataJson = JsonSerializer.Serialize(new { reason = request.Reason.Trim() });
 
-            return await  strategy.ExecuteOperationAsync(
+            return await strategy.ExecuteOperationAsync(
                 new StockOperationRequest(
                     request.Sku,
                     request.LocationId,
@@ -115,7 +115,8 @@ public static class StockEndpoints
         });
 
         //Transfer moves available stock for a single SKU between two locations (atomic transaction)
-        app.MapPost("/api/stock/transfer", async (TransferStockRequest request, HttpRequest httpRequest, AppDbContext db, IStockConcurrencyStrategy strategy) => {
+        app.MapPost("/api/stock/transfer", async (TransferStockRequest request, HttpRequest httpRequest, AppDbContext db, IStockConcurrencyStrategy strategy) =>
+        {
             var (idempotency, cached) = await IdempotencyHelper.BeginAsync(httpRequest, request, db);
             if (cached != null) return cached;
 
@@ -130,8 +131,8 @@ public static class StockEndpoints
             totalRetries = Interlocked.Read(ref OptimisticStockStrategy.TotalRetries)
         }));
 
- 
-         // Get stock across all locations for a single SKU
+
+        // Get stock across all locations for a single SKU
         app.MapGet("/api/stock/{sku}", async (string sku, AppDbContext db) =>
         {
             var levels = await db.StockLevels
@@ -162,7 +163,7 @@ public static class StockEndpoints
             });
         });
 
-    
+
         //Using keyset pagination for effeicency, filter movement history bgy SKY and date range.
         app.MapGet("/api/movements", async (
             string sku,
