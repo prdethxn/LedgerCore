@@ -23,21 +23,19 @@ public class LedgerCoreFixture : IAsyncLifetime
     {
         await _postgres.StartAsync();
 
+        var connectionString = _postgres.GetConnectionString();
+        Environment.SetEnvironmentVariable("ConnectionStrings__DefaultConnection", connectionString);
+
         Factory = new WebApplicationFactory<Program>().WithWebHostBuilder(builder =>
         {
-            builder.ConfigureAppConfiguration((_, config) =>
-            {
-                config.AddInMemoryCollection(new Dictionary<string, string?>
-                {
-                    ["ConnectionStrings:DefaultConnection"] = _postgres.GetConnectionString()
-                });
-            });
+            builder.UseSetting("ConnectionStrings:DefaultConnection", connectionString);
         });
 
         using var scope = Factory.Services.CreateScope();
         var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
         await db.Database.MigrateAsync();
     }
+
 
     // Reusable helper. It proves ledger movements always align with with stock_levels balances
     public async Task AssertReconciledAsync(string sku)
