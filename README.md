@@ -17,8 +17,7 @@ cd LedgerCore
 ```
 
 ## Architecture
-
-> **INSERT DIAGRAM**
+<img width="1288" height="365" alt="Screenshot 2026-12-20 at 03 44 50" src="https://github.com/user-attachments/assets/751364b3-7418-44eb-8682-4afebbeea8e9" />
 
 * **Transactional Idempotency:** Every write endpoint requires an `Idempotency-Key` header. The `Key`, `RequestHash`, `ResponseStatus`, and `ResponseBody` are stored in `idempotency_keys` and committed within the same transaction as the associated `movements`. When identical requests arrive simultaneously, PostgreSQL's `PRIMARY KEY` ensures only one request wins. The remaining requests catch the unique constraint violation (`23505`), roll back, and replay the stored response. Reusing the same key with a different request body (SHA-256 mismatch) returns `422`. Failed requests (`409`, `422`) are rolled back without leaving behind idempotency keys.
 * **Deadlock Prevention:** Multi-location transfers lock rows in strict ascending `LocationId` order (`Math.Min` -> `Math.Max`). This prevents circular waits when opposing transfers occur simultaneously (`A -> B` and `B -> A`).
@@ -26,7 +25,7 @@ cd LedgerCore
 
 ## Data Model
 
-> **INSERT DIAGRAM**
+<img width="852" height="503" alt="Screenshot 2026-12-20 at 03 48 32" src="https://github.com/user-attachments/assets/73677f83-0960-41a9-a109-4c8a9685d972" />
 
 ## Locking Decision & Why
 
@@ -83,5 +82,6 @@ The integration suite covers the main concurrency and data integrity guarantees:
 * **Reconciliation Helper:** After every test, verifies that `SUM(Delta) = OnHand` and `SUM(ReservedDelta) = Reserved`.
 
 ## Gen AI Use
+
 Gen AI was used to generate testing and benchmarking scripts, with human oversight. The README was also inputted into AI to help with formatting and grammar.
 
