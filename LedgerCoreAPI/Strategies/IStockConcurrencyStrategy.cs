@@ -23,5 +23,5 @@ public interface IStockConcurrencyStrategy
     Task<IResult> TransferAsync(
         TransferStockRequest request,
         AppDbContext db,
-        IdempotencyContext idempotency);  
+        IdempotencyContext idempotency);
 }

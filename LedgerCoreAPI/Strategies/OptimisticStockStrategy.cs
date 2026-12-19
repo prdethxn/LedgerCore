@@ -6,6 +6,7 @@ using Microsoft.EntityFrameworkCore;
 using LedgerCoreAPI.Idempotency;
 
 namespace LedgerCoreAPI.Strategies;
+
 public class OptimisticStockStrategy : IStockConcurrencyStrategy
 {
     public string StrategyName => "Optimistic";

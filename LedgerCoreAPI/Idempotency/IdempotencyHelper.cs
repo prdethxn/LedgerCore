@@ -37,7 +37,7 @@ public static class IdempotencyHelper
         var existing = await db.IdempotencyKeys
             .AsNoTracking()
             .FirstOrDefaultAsync(k => k.Key == key);
-        
+
         if (existing != null)
         {
             return (new IdempotencyContext(key, requestHash), BuildReplayResult(existing, requestHash));
@@ -47,7 +47,7 @@ public static class IdempotencyHelper
     }
 
     //Inserts the idempotency key row inside the same db transaction as stock_levels and movmenets,
-    //commits, and handles concurrent duplicate PK races by retruning the winner's response.
+    //commits, and handles concurrent duplicate PK races by returning the winner's response.
     public static async Task<IResult> CommitWithIdempotencyAsync(
         AppDbContext db,
         IDbContextTransaction transaction,
@@ -81,7 +81,7 @@ public static class IdempotencyHelper
             var winner = await db.IdempotencyKeys
                 .AsNoTracking()
                 .FirstOrDefaultAsync(k => k.Key == idempotency.Key);
-            
+
             if (winner == null)
             {
                 throw;
@@ -91,25 +91,25 @@ public static class IdempotencyHelper
         }
     }
 
-        private static IResult BuildReplayResult(IdempotencyKey stored, string currentHash)
+    private static IResult BuildReplayResult(IdempotencyKey stored, string currentHash)
+    {
+        if (!string.Equals(stored.RequestHash, currentHash, StringComparison.Ordinal))
         {
-            if (!string.Equals(stored.RequestHash, currentHash, StringComparison.Ordinal))
-           {
             throw new InvalidInputException($"Idempotency-Key '{stored.Key}' was already used with a different request body.");
-           }
-           return Results.Text(stored.ResponseBody, "application/json", statusCode: stored.ResponseStatus);
-         }
-
-        private static string ComputeSha256(string input)
-        {
-            var bytes = SHA256.HashData(Encoding.UTF8.GetBytes(input));
-            return Convert.ToHexString(bytes);
         }
+        return Results.Text(stored.ResponseBody, "application/json", statusCode: stored.ResponseStatus);
+    }
 
-        private static bool IsUniqueKeyViolation(DbUpdateException ex) =>
-            ex.InnerException is PostgresException pgEx && pgEx.SqlState == PostgresErrorCodes.UniqueViolation;
+    private static string ComputeSha256(string input)
+    {
+        var bytes = SHA256.HashData(Encoding.UTF8.GetBytes(input));
+        return Convert.ToHexString(bytes);
+    }
+
+    private static bool IsUniqueKeyViolation(DbUpdateException ex) =>
+        ex.InnerException is PostgresException pgEx && pgEx.SqlState == PostgresErrorCodes.UniqueViolation;
 
 }
-    
+
 
 

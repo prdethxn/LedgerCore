@@ -16,7 +16,7 @@ jobs:
         uses: actions/checkout@v4
 
       - name: Check for typos
-        uses: crate-ci/typos@master
+        uses: crate-ci/typos@main
 
       - name: Setup .NET 10
         uses: actions/setup-dotnet@v4
