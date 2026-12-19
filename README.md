@@ -2,7 +2,7 @@
 [![CI](https://github.com)](https://github.com)
 ![.NET 10](https://shields.io)
 ![PostgreSQL 18](https://shields.io)
-![Tested with Testcontainers](https://shields.io)
+![Testcontainers](https://shields.io)
 ![Hot-SKU Throughput](https://shields.io)
 ![Index Speedup](https://shields.io)
 [![License: MIT](https://shields.io)](LICENSE)
