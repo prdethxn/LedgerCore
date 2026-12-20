@@ -4,6 +4,8 @@ using LedgerCoreAPI.Endpoints;
 using LedgerCoreAPI.Exceptions;
 using Microsoft.AspNetCore.Diagnostics;
 using LedgerCoreAPI.Strategies;
+using Scalar.AspNetCore;
+
 
 var builder = WebApplication.CreateBuilder(args);
 
@@ -36,7 +38,17 @@ else
     throw new InvalidOperationException($"Unknown ConcurrencyStrategy '{concurrencyMode}'. Use 'Pessimistic' or 'Optimistic'.");
 }
 
+builder.Services.AddOpenApi(); //Register openAPI
 var app = builder.Build();
+
+//Map OpenAPI JSON and Scalar UI routes
+app.MapOpenApi();
+app.MapScalarApiReference(options =>
+{
+    options.WithTitle("LedgerCore Inventory API")
+           .WithTheme(ScalarTheme.Kepler);
+});
+
 
 //Map domain failures to HTTP status codes here
 app.UseExceptionHandler(errorApp =>
