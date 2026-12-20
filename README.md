@@ -30,7 +30,7 @@ cd LedgerCore
 ```
 
 ## Architecture
-<img width="1500" height="850" alt="Screenshot 2026-12-20 at 03 44 50" src="https://github.com/user-attachments/assets/751364b3-7418-44eb-8682-4afebbeea8e9" />
+<img width="1900" height="850" alt="Screenshot 2026-12-20 at 03 44 50" src="https://github.com/user-attachments/assets/751364b3-7418-44eb-8682-4afebbeea8e9" />
 
 * **Transactional Idempotency:** Every write endpoint requires an `Idempotency-Key` header. The `Key`, `RequestHash`, `ResponseStatus`, and `ResponseBody` are stored in `idempotency_keys` and committed within the same transaction as the associated `movements`. When identical requests arrive simultaneously, PostgreSQL's `PRIMARY KEY` ensures only one request wins. The remaining requests catch the unique constraint violation (`23505`), roll back, and replay the stored response. Reusing the same key with a different request body (SHA-256 mismatch) returns `422`. Failed requests (`409`, `422`) are rolled back without leaving behind idempotency keys.
 * **Deadlock Prevention:** Multi-location transfers lock rows in strict ascending `LocationId` order (`Math.Min` -> `Math.Max`). This prevents circular waits when opposing transfers occur simultaneously (`A -> B` and `B -> A`).
