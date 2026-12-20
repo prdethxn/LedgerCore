@@ -11,6 +11,8 @@ A high-concurrency inventory and ledger API built using **.NET 10 Minimal APIs**
 
 The API is designed to handle demanding inventory operations under heavy concurrent traffic. It prevents overselling during flash sales, avoids circular deadlocks during multi-warehouse transfers, ensures idempotency across parallel retries, and maintains an immutable audit ledger.
 
+![LedgerCore Demo](assets/demo.gif)
+
 ## Reproducing Benchmarks
 
 Clone the repository and run a single command to start PostgreSQL, execute the Testcontainers integration suite, and reproduce the headline k6 benchmarks.
