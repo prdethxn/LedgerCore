@@ -15,6 +15,10 @@ The API is designed to handle demanding inventory operations under heavy concurr
 
 Clone the repository and run a single command to start PostgreSQL, execute the Testcontainers integration suite, and reproduce the headline k6 benchmarks.
 
+## Interactive API UI
+
+When running locally or via Docker Compose, open /scalar in your web browser to explore and test endpoints yourself with custom `Idempotency-Key` headers!
+
 **Requirements:** Docker, .NET 10 SDK, and k6.
 
 ```bash
