@@ -9,17 +9,20 @@
 
 A high-concurrency inventory and ledger API built using **.NET 10 Minimal APIs**, **Entity Framework Core**, and **PostgreSQL 18**. 
 
-The API is designed to handle demanding inventory operations under heavy concurrent traffic. It prevents overselling during flash sales, avoids circular deadlocks during multi-warehouse transfers, ensures idempotency across parallel retries, and maintains an immutable audit ledger.
+- Designed to handle demanding inventory operations under heavy concurrent traffic.
+- Prevents overselling during flash sales.
+- Avoids circular deadlocks during multi-warehouse transfers.
+- Ensures idempotency across parallel retries, and maintains an immutable audit ledger.
 
 <img src="assets/demo.gif" alt="LedgerCore Demo" width="100%" />
 
 ## Reproducing Benchmarks
 
-Clone the repository and run a single command to start PostgreSQL, execute the Testcontainers integration suite, and reproduce the headline k6 benchmarks.
+Clone the repository and run a single command to start PostgreSQL, execute the Testcontainers integration suite, and reproduce k6 benchmarks.
 
 ## Interactive API UI
 
-When running locally or via Docker Compose, open /scalar in your web browser to explore and test endpoints yourself with custom `Idempotency-Key` headers!
+When running locally or via Docker Compose, open /scalar in your  browser to explore and test endpoints yourself with custom `Idempotency-Key` headers!
 
 **Requirements:** Docker, .NET 10 SDK, and k6.
 
@@ -96,5 +99,5 @@ The integration suite covers the main concurrency and data integrity guarantees:
 
 ## Gen AI Use
 
-Gen AI was used to generate testing and benchmarking scripts, with human oversight. The README was also inputted into AI to help with formatting and grammar.
+- Used to generate testing and benchmarking scripts, with human oversight. The README was also inputted into AI to help with formatting, grammar, and structure.
 
